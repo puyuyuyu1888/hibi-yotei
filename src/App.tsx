@@ -101,9 +101,48 @@ function ClearDayConfirm({ date, entries, now, onConfirm, onCancel }: { date: st
     <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={onCancel}>キャンセル</button><button className="danger-fill" disabled={saving} onClick={() => void confirm()}>削除</button></div>
   </Modal>;
 }
+// カーソル位置（textarea 内の上端からの距離）を、同じ書式の見えない複製で測る。
+function caretOffset(el: HTMLTextAreaElement): { top: number; height: number } {
+  const style = getComputedStyle(el), mirror = document.createElement('div'), marker = document.createElement('span');
+  for (const name of ['boxSizing', 'width', 'paddingTop', 'paddingRight', 'paddingBottom', 'paddingLeft', 'borderTopWidth', 'borderRightWidth', 'borderBottomWidth', 'borderLeftWidth', 'borderStyle', 'fontFamily', 'fontSize', 'fontWeight', 'lineHeight', 'letterSpacing', 'whiteSpace', 'overflowWrap', 'wordBreak', 'tabSize'] as const) mirror.style[name] = style[name];
+  Object.assign(mirror.style, { position: 'absolute', visibility: 'hidden', top: '0', left: '-9999px', height: 'auto', overflow: 'hidden' });
+  mirror.textContent = el.value.slice(0, el.selectionEnd); marker.textContent = '​'; mirror.appendChild(marker);
+  document.body.appendChild(mirror);
+  try { return { top: marker.offsetTop, height: marker.offsetHeight || parseFloat(style.lineHeight) || 24 }; } finally { mirror.remove(); }
+}
+// 全体メモ。画面の下端まで広げ（CSS の flex）、長文は行数に合わせて伸ばして画面全体をスクロールする。
 function FeatureMemo({ initial, onDraft, onFlush }: { initial: string; onDraft: (value: string) => void; onFlush: () => void }) {
   const [value, setValue] = useState(initial);
-  return <section className="feature-memo" aria-label="全体メモ"><textarea className="feature-memo-text" aria-label="全体メモ" value={value} onChange={e => { setValue(e.target.value); onDraft(e.target.value); }} onBlur={onFlush} /></section>;
+  const field = useRef<HTMLTextAreaElement>(null);
+  // 内容の高さを測って伸縮する。下端までの高さより小さくは flex-grow で広がるので縮みすぎない。
+  const fit = useCallback(() => {
+    const el = field.current; if (!el) return;
+    const border = el.offsetHeight - el.clientHeight;
+    el.style.flexGrow = '0'; el.style.height = '0px';
+    const content = el.scrollHeight + border;
+    el.style.height = `${content}px`; el.style.flexGrow = '';
+  }, []);
+  // 入力中の行がキーボード（visualViewport）の上に見えるよう、画面全体をスクロールする。
+  const revealCaret = useCallback(() => {
+    const el = field.current; if (!el || document.activeElement !== el) return;
+    const caret = caretOffset(el), box = el.getBoundingClientRect(), viewport = window.visualViewport;
+    const top = box.top + caret.top, bottom = top + caret.height, margin = 12;
+    const visibleTop = viewport?.offsetTop ?? 0, visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight);
+    if (bottom > visibleBottom - margin) window.scrollBy(0, bottom - visibleBottom + margin);
+    else if (top < visibleTop + margin) window.scrollBy(0, top - visibleTop - margin);
+  }, []);
+  useLayoutEffect(fit, [value, fit]);
+  useEffect(() => {
+    let width = window.innerWidth;
+    // 幅が変わったときだけ測り直す（キーボードの出し入れでは高さを変えない）。
+    const resize = () => { if (window.innerWidth !== width) { width = window.innerWidth; fit(); } };
+    const viewport = window.visualViewport, keyboard = () => requestAnimationFrame(revealCaret);
+    window.addEventListener('resize', resize); viewport?.addEventListener('resize', keyboard);
+    return () => { window.removeEventListener('resize', resize); viewport?.removeEventListener('resize', keyboard); };
+  }, [fit, revealCaret]);
+  return <section className="feature-memo" aria-label="全体メモ"><textarea ref={field} className="feature-memo-text" aria-label="全体メモ" value={value}
+    onChange={e => { setValue(e.target.value); onDraft(e.target.value); requestAnimationFrame(revealCaret); }}
+    onSelect={() => requestAnimationFrame(revealCaret)} onFocus={() => requestAnimationFrame(revealCaret)} onBlur={onFlush} /></section>;
 }
 const errorText = (error: unknown, fallback: string) => (error as DOMException)?.name === 'QuotaExceededError' ? '保存容量が不足しています。' : (error as Error)?.message || fallback;
 // 日ごとの画像。端末内（IndexedDB）にだけ保存し、予定データやバックアップには含めない。
@@ -289,6 +328,20 @@ export default function App() {
   };
   const openMenu = () => { flush(); setManualCopy(null); setCopyNotice(''); setMenu(true); };
   const calendarScreen = !selected && !manager && view === 'calendar';
+  // カレンダー画面のスクロール位置。ほかの画面へ移るときは上から表示し、戻ったら元の位置に戻す。
+  // メニューなどのモーダル表示中（body を固定している間）の値は記録しない。
+  const calendarScroll = useRef(0), wasCalendar = useRef(calendarScreen);
+  useLayoutEffect(() => {
+    if (!calendarScreen) return;
+    const save = () => { if (document.body.style.position !== 'fixed') calendarScroll.current = window.scrollY; };
+    window.addEventListener('scroll', save, { passive: true });
+    return () => window.removeEventListener('scroll', save);
+  }, [calendarScreen]);
+  useLayoutEffect(() => {
+    if (calendarScreen && !wasCalendar.current) window.scrollTo(0, calendarScroll.current);
+    else if (!calendarScreen && wasCalendar.current) window.scrollTo(0, 0);
+    wasCalendar.current = calendarScreen;
+  }, [calendarScreen]);
   // 月の切り替え（スワイプ・ドラッグ・← →キー）。slide はアニメーションの向き。
   const [slide, setSlide] = useState<'' | 'next' | 'prev'>('');
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null), swipedAt = useRef(-Infinity);

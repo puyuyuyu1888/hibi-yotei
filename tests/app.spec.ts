@@ -344,4 +344,43 @@ test('毎秒の更新をせず、日付の変わり目で今日の色付けを�
   await expect(page.locator('.calendar-day.is-today')).toHaveAttribute('aria-label',/^2026-11-06/);await page.clock.runFor(15000);await expect(page.locator('.calendar-day.is-today')).toHaveAttribute('aria-label',/^2026-11-07/);
   await day(page,'2026-11-07');await add(page,'00:00','開始');await add(page,'00:02','次');await page.clock.setSystemTime(new Date('2026-11-07T00:01:50+09:00'));await page.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
   await expect(page.getByLabel('現在の予定').locator('..')).toHaveClass(/elapsed-row/);await page.clock.runFor(15000);await expect(page.getByLabel('現在の予定').locator('..')).toHaveClass(/time-row/);await expect(page.getByLabel('現在の予定').locator('..')).toHaveAttribute('data-entry-id',(await stored(page)).days['2026-11-07'].entries.find(e=>e.time==='00:02')!.id);
+});const lines=(n:number)=>Array.from({length:n},(_,i)=>`行${i+1}`).join('\n');
+const memoBox=(page:Page)=>page.getByRole('textbox',{name:'全体メモ',exact:true});
+test('全体メモは画面の下端まで広がり、長文は行数に合わせて伸びて画面全体がスクロールし、短くすると下端まで縮む（320/390/412px）',async({page})=>{
+  const memo=memoBox(page);
+  for(const width of [320,390,412]){
+    await page.setViewportSize({width,height:740});await memo.fill('');
+    const empty=await memo.evaluate(el=>({bottom:Math.round(el.getBoundingClientRect().bottom),inner:innerHeight,doc:document.documentElement.scrollHeight,overflow:getComputedStyle(el).overflowY,hscroll:document.documentElement.scrollWidth>innerWidth}));
+    expect(empty.bottom).toBe(empty.doc);expect(empty.doc).toBeGreaterThanOrEqual(740);expect(empty.doc).toBeLessThan(760);expect(empty).toMatchObject({overflow:'hidden',hscroll:false});
+    const box=(await memo.boundingBox())!;await page.mouse.click(box.x+box.width/2,box.y+box.height-30);await expect(memo).toBeFocused();await page.keyboard.type('a');await expect(memo).toHaveValue('a');await page.locator('.month-navigation h2').click();
+    await memo.fill(lines(60));
+    const long=await memo.evaluate(el=>({inner:el.scrollHeight<=el.clientHeight,doc:document.documentElement.scrollHeight,height:el.getBoundingClientRect().height,hscroll:document.documentElement.scrollWidth>innerWidth}));
+    expect(long.inner).toBe(true);expect(long.doc).toBeGreaterThan(740+800);expect(long.hscroll).toBe(false);
+    await memo.fill('短い');expect(await memo.evaluate(el=>[Math.round(el.getBoundingClientRect().bottom+scrollY),document.documentElement.scrollHeight])).toEqual([empty.doc,empty.doc]);
+  }
+});
+test('長文の全体メモでは、カレンダーの上の縦スワイプでも画面全体がスクロールし、月は切り替わらず日付も開かない。横スワイプ・タップは今までどおり',async({page})=>{
+  await memoBox(page).fill(lines(60));await page.locator('.month-navigation h2').click();await page.evaluate(()=>scrollTo(0,0));
+  await swipe(page,0,-220);await expect.poll(()=>page.evaluate(()=>scrollY)).toBeGreaterThan(100);await monthIs(page,2026,11);await expect(page.getByRole('region',{name:'日別予定'})).toHaveCount(0);
+  const y=await page.evaluate(()=>scrollY),gridTop=await page.locator('.calendar-grid').evaluate(el=>el.getBoundingClientRect().top);expect(gridTop).toBeLessThan(160);
+  await page.evaluate(()=>scrollTo(0,60));await swipe(page,-120);await monthIs(page,2026,12);expect(await page.evaluate(()=>scrollY)).toBe(60);
+  await page.keyboard.press('ArrowLeft');await monthIs(page,2026,11);expect(await page.evaluate(()=>scrollY)).toBe(60);
+  await page.keyboard.press('ArrowRight');await page.getByRole('button',{name:'今月',exact:true}).dispatchEvent('click');await monthIs(page,2026,11);expect(await page.evaluate(()=>scrollY)).toBe(60);
+  await page.getByRole('button',{name:/^2026-11-12/}).tap();await expect(page.getByRole('region',{name:'日別予定'})).toBeVisible();expect(y).toBeGreaterThan(0);
+});
+test('日付・予定一覧・管理画面から戻るとカレンダーのスクロール位置を復元し、移った先は上から表示する',async({page})=>{
+  await memoBox(page).fill(lines(60));await page.locator('.month-navigation h2').click();await page.evaluate(()=>scrollTo(0,300));await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  await day(page,'2026-11-30');await expect(page.locator('h1')).toHaveText('11月30日');expect(await page.evaluate(()=>scrollY)).toBe(0);await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  await page.getByRole('button',{name:'メニュー',exact:true}).dispatchEvent('click');await page.getByRole('button',{name:'閉じる',exact:true}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  await page.getByRole('button',{name:'メニュー',exact:true}).dispatchEvent('click');await page.getByRole('button',{name:'予定タイトル一覧',exact:true}).click();expect(await page.evaluate(()=>scrollY)).toBe(0);await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+});
+test('全体メモの入力中の行が見える位置まで画面をスクロールし、画面の高さが変わってもメモ欄の高さは変えない',async({page})=>{
+  const memo=memoBox(page);await memo.fill(lines(60));await page.locator('.month-navigation h2').click();await page.evaluate(()=>scrollTo(0,0));
+  await memo.evaluate(el=>{const t=el as HTMLTextAreaElement;t.focus({preventScroll:true});t.setSelectionRange(t.value.length,t.value.length);t.dispatchEvent(new Event('select'));});
+  await expect.poll(()=>page.evaluate(()=>scrollY)).toBeGreaterThan(500);
+  const caretVisible=()=>memo.evaluate(el=>{const t=el as HTMLTextAreaElement,lh=parseFloat(getComputedStyle(t).lineHeight),rect=t.getBoundingClientRect();const lineBottom=rect.top+10+lh*t.value.split('\n').length;return lineBottom<=innerHeight+2&&lineBottom>0;});
+  expect(await caretVisible()).toBe(true);
+  await page.keyboard.press('Enter');await page.keyboard.type('追加した行');await expect.poll(caretVisible).toBe(true);
+  const height=await memo.evaluate(el=>el.getBoundingClientRect().height);await page.setViewportSize({width:320,height:420});await page.waitForTimeout(100);expect(await memo.evaluate(el=>el.getBoundingClientRect().height)).toBe(height);
 });

@@ -38,6 +38,8 @@ test('manifest・アイコン・Service Worker を読み込み、インストー
 });
 
 test('オフラインで再読み込みしても起動し、保存・表示・既存バックアップのインポートができる', async ({ page, context }) => {
+  // 実際の日付に左右されないよう、テストの日付（today）の月を表示させる。
+  await page.clock.install({ time: new Date('2026-11-06T10:00:00+09:00') });
   await page.goto(pwaUrl); await controlled(page);
   await context.setOffline(true);
   await page.reload(); await expect(page.getByRole('region', { name: '月間カレンダー' })).toBeVisible();
