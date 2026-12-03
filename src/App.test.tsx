@@ -14,7 +14,7 @@ it('メモ入力を局所更新し、日付タイトルも含めて離脱時に�
   fireEvent.change(screen.getByLabelText('日付タイトル'),{target:{value:'通常日'}});fireEvent.click(screen.getByRole('button',{name:'カレンダーに戻る'}));await waitFor(()=>expect(persistData).toHaveBeenCalledTimes(1));expect(Object.values(vi.mocked(persistData).mock.calls[0][1].days)[0]).toMatchObject({title:'通常日',memo:'  日本語\nメモ  '});
 });
 it('入力UIは時刻・自由入力・単一選択、決定・キャンセル・翌日の2行構成',async()=>{
-  render(<App/>);fireEvent.click((await screen.findAllByRole('button',{name:/^\d{4}-\d{2}-\d{2}/}))[10]);fireEvent.click(screen.getByRole('button',{name:'時刻・画像を追加'}));fireEvent.click(screen.getByRole('button',{name:'時刻を追加'}));
+  render(<App/>);fireEvent.click((await screen.findAllByRole('button',{name:/^\d{4}-\d{2}-\d{2}/}))[10]);fireEvent.click(screen.getByRole('button',{name:'時刻を追加'}));
   const selection=screen.getByRole('combobox',{name:'タイトル選択'}) as HTMLSelectElement;expect(selection.multiple).toBe(false);expect((screen.getByRole('checkbox',{name:'翌日'}) as HTMLInputElement).checked).toBe(false);
   fireEvent.change(screen.getByLabelText('時刻'),{target:{value:'08:00'}});fireEvent.submit(screen.getByRole('form',{name:'時刻の追加'}));expect((await screen.findByRole('alert')).textContent).toContain('タイトル');
   fireEvent.change(screen.getByLabelText('自由入力タイトル'),{target:{value:'朝の'}});fireEvent.change(selection,{target:{value:'title-1'}});fireEvent.change(selection,{target:{value:''}});expect((screen.getByLabelText('自由入力タイトル') as HTMLInputElement).value).toBe('朝の');

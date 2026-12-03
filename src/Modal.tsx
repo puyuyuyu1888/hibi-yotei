@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-type Props = { children: ReactNode; title: string; onClose: () => void; busy?: boolean; className?: string };
-export function Modal({ children, title, onClose, busy = false, className = '' }: Props) {
+// footer はカードの外（すぐ下）に置く。カードの外をタップしても閉じるのは背景だけで、footer の操作では閉じない。
+type Props = { children: ReactNode; title: string; onClose: () => void; busy?: boolean; className?: string; footer?: ReactNode };
+export function Modal({ children, title, onClose, busy = false, className = '', footer }: Props) {
   const ref = useRef<HTMLDialogElement>(null);
   const outsideStart = useRef(false);
   useLayoutEffect(() => {
@@ -24,7 +25,7 @@ export function Modal({ children, title, onClose, busy = false, className = '' }
       window.scrollTo(x, y);
     };
   }, []);
-  return <dialog className={`modal ${className}`} ref={ref} aria-label={title}
+  return <dialog className={`modal ${className}${footer ? ' has-footer' : ''}`} ref={ref} aria-label={title}
     onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}
     onPointerDown={event => {
       const box = event.currentTarget.getBoundingClientRect();
@@ -35,5 +36,9 @@ export function Modal({ children, title, onClose, busy = false, className = '' }
       <header className="modal-header"><h2>{title}</h2><button className="icon-button" aria-label="閉じる" onClick={onClose} disabled={busy}><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button></header>
       {children}
     </section>
+    {footer && <div className="modal-footer"
+      // footer の空いている部分はカードの外として扱う（タップで閉じる）。ボタンの操作では閉じない。
+      onPointerDown={event => { event.stopPropagation(); outsideStart.current = event.target === event.currentTarget; }}
+      onClick={event => { event.stopPropagation(); if (outsideStart.current && event.target === event.currentTarget && !busy) onClose(); outsideStart.current = false; }}>{footer}</div>}
   </dialog>;
 }

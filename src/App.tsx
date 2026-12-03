@@ -16,12 +16,20 @@ function Icon({ name }: { name: 'back' | 'left' | 'right' | 'menu' | 'trash' | '
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
 type EditorState = { mode: 'new' | 'edit'; entry: Entry };
-function EntryEditor({ state, data, onSave, onCancel, onDelete }: {
+function EntryEditor({ state, data, onSave, onCancel, onDelete, onAddImages }: {
   state: EditorState; data: Data; onSave: (entry: Entry, created: Option[]) => Promise<void>; onCancel: () => void; onDelete: () => Promise<void>;
+  onAddImages?: (files: File[]) => Promise<void>;
 }) {
   const [draft, setDraft] = useState({ ...state.entry }), [created, setCreated] = useState<Option[]>([]);
   const [error, setError] = useState(''), [adding, setAdding] = useState(false), [confirmDelete, setConfirmDelete] = useState(false), [saving, setSaving] = useState(false);
-  const locked = useRef(false);
+  const locked = useRef(false), imageInput = useRef<HTMLInputElement>(null), [imageBusy, setImageBusy] = useState(false);
+  // 「画像追加」：選んだ画像はその日にすぐ保存する（時刻の保存とは別）。カードと入力中の内容はそのまま残す。
+  const addImages = async (files: File[]) => {
+    if (!onAddImages || !files.length) return;
+    setImageBusy(true); setError('');
+    try { await onAddImages(files); } catch (error) { setError(errorText(error, '画像を保存できませんでした。')); }
+    finally { setImageBusy(false); }
+  };
   const patch = (values: Partial<Entry>) => setDraft(old => ({ ...old, ...values }));
   const createTitle = (name: string): string => {
     const option = { id: createId(), name: name.trim() };
@@ -35,7 +43,11 @@ function EntryEditor({ state, data, onSave, onCancel, onDelete }: {
     catch (error) { setError((error as DOMException)?.name === 'QuotaExceededError' ? '保存容量が不足しています。' : (error as Error).message || '保存できませんでした。'); }
     finally { locked.current = false; setSaving(false); }
   };
-  return <Modal className="time-modal" title={confirmDelete ? '時刻を削除' : state.mode === 'new' ? '新規時刻入力' : '時刻の修正'} busy={saving} onClose={onCancel}>
+  const footer = state.mode === 'new' && onAddImages && !confirmDelete ? <>
+    <input ref={imageInput} className="image-input" type="file" accept="image/*" multiple hidden aria-label="画像を選択" onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ''; void addImages(files); }} />
+    <button type="button" className="secondary image-add" disabled={saving || imageBusy} onClick={() => imageInput.current?.click()}>画像追加</button>
+  </> : undefined;
+  return <Modal className="time-modal" title={confirmDelete ? '時刻を削除' : state.mode === 'new' ? '新規時刻入力' : '時刻の修正'} busy={saving || imageBusy} onClose={onCancel} footer={footer}>
     {confirmDelete ? <>
       <p className="confirm-text">この時刻を削除しますか？</p>
       {state.entry.elapsedTitle && <p className="confirm-text">経過時間タイトル「{state.entry.elapsedTitle}」も削除されます。</p>}
@@ -146,40 +158,46 @@ function FeatureMemo({ initial, onDraft, onFlush }: { initial: string; onDraft: 
 }
 const errorText = (error: unknown, fallback: string) => (error as DOMException)?.name === 'QuotaExceededError' ? '保存容量が不足しています。' : (error as Error)?.message || fallback;
 // 日ごとの画像。端末内（IndexedDB）にだけ保存し、予定データやバックアップには含めない。
-function DayImages({ db, date, pickRef }: { db: AppDatabase; date: string; pickRef: { current: (() => void) | null } }) {
+// 追加した順に1枚ずつ縦に並べる。長押し（約0.5秒）か右クリックで削除の確認を出す。
+const LONG_PRESS_MS = 500, LONG_PRESS_MOVE = 10;
+function DayImages({ db, date, version }: { db: AppDatabase; date: string; version: number }) {
   const [items, setItems] = useState<{ id: string; url: string }[]>([]), [error, setError] = useState('');
-  const [viewing, setViewing] = useState<{ id: string; url: string; index: number } | null>(null), [confirmDelete, setConfirmDelete] = useState(false), [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null), urls = useRef<string[]>([]);
-  const track = (blob: Blob) => { const url = URL.createObjectURL(blob); urls.current.push(url); return url; };
+  const [deleting, setDeleting] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const press = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
   useEffect(() => {
-    let live = true;
-    listImages(db, date).then(list => { if (live) setItems(list.map(image => ({ id: image.id, url: track(image.blob) }))); }).catch(() => { if (live) setError('画像を読み込めませんでした。'); });
-    return () => { live = false; urls.current.forEach(url => URL.revokeObjectURL(url)); urls.current = []; };
-  }, [db, date]);
-  useEffect(() => { pickRef.current = () => input.current?.click(); return () => { pickRef.current = null; }; }, [pickRef]);
-  const add = async (files: File[]) => {
-    setError('');
-    for (const file of files) {
-      try { const image = await addImage(db, date, file, createId()); setItems(old => [...old, { id: image.id, url: track(image.blob) }]); }
-      catch (error) { setError(errorText(error, '画像を保存できませんでした。')); break; }
-    }
-  };
-  const close = () => { setViewing(null); setConfirmDelete(false); setError(''); };
+    let live = true; const urls: string[] = [];
+    listImages(db, date).then(list => {
+      if (!live) return;
+      setItems(list.map(image => { const url = URL.createObjectURL(image.blob); urls.push(url); return { id: image.id, url }; }));
+    }).catch(() => { if (live) setError('画像を読み込めませんでした。'); });
+    return () => { live = false; urls.forEach(url => URL.revokeObjectURL(url)); };
+  }, [db, date, version]);
+  const cancelPress = () => { if (press.current) { clearTimeout(press.current.timer); press.current = null; } };
+  useEffect(() => cancelPress, []);
+  const ask = (id: string) => { cancelPress(); setError(''); setDeleting(id); };
   const remove = async () => {
-    if (!viewing || busy) return;
+    if (!deleting || busy) return;
     setBusy(true); setError('');
-    try { await deleteImage(db, date, viewing.id); setItems(old => old.filter(item => item.id !== viewing.id)); close(); }
+    try { await deleteImage(db, date, deleting); setItems(old => old.filter(item => item.id !== deleting)); setDeleting(null); }
     catch (error) { setError(errorText(error, '画像を削除できませんでした。')); }
     finally { setBusy(false); }
   };
   return <>
-    <input ref={input} className="image-input" type="file" accept="image/*" multiple hidden aria-label="画像を選択" onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ''; if (files.length) void add(files); }} />
-    {error && !viewing && <p className="field-error" role="alert">{error}</p>}
-    {items.length > 0 && <div className="day-images" role="group" aria-label="画像">{items.map((item, index) => <button key={item.id} className="day-image" aria-label={`画像${index + 1}を拡大`} onClick={() => { setError(''); setViewing({ ...item, index }); }}><img src={item.url} alt="" /></button>)}</div>}
-    {viewing && <Modal className="image-modal" title={confirmDelete ? '画像を削除' : `画像${viewing.index + 1}`} busy={busy} onClose={close}>
-      {confirmDelete ? <p className="confirm-text">この画像を削除しますか？</p> : <img className="image-full" src={viewing.url} alt={`画像${viewing.index + 1}`} />}
+    {error && !deleting && <p className="field-error" role="alert">{error}</p>}
+    {items.length > 0 && <div className="day-images" role="group" aria-label="画像">{items.map((item, index) => <img key={item.id} className="day-image" src={item.url} alt={`画像${index + 1}`} draggable={false}
+      onPointerDown={e => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        cancelPress();
+        press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => ask(item.id), LONG_PRESS_MS) };
+      }}
+      onPointerMove={e => { const p = press.current; if (p && p.id === e.pointerId && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_MOVE) cancelPress(); }}
+      onPointerUp={cancelPress} onPointerCancel={cancelPress} onPointerLeave={cancelPress}
+      // Android の長押しメニュー（画像の保存・共有など）とパソコンの右クリックメニューを出さず、確認画面にする。
+      onContextMenu={e => { e.preventDefault(); if (!deleting) ask(item.id); }} />)}</div>}
+    {deleting && <Modal className="time-modal" title="画像を削除" busy={busy} onClose={() => { setDeleting(null); setError(''); }}>
+      <p className="confirm-text">この画像を削除しますか？</p>
       {error && <p className="field-error" role="alert">{error}</p>}
-      <div className="confirm-actions">{confirmDelete ? <><button className="secondary" disabled={busy} onClick={() => setConfirmDelete(false)}>キャンセル</button><button className="danger-fill" disabled={busy} onClick={() => void remove()}>削除</button></> : <button className="danger text-button" onClick={() => setConfirmDelete(true)}>削除</button>}</div>
+      <div className="confirm-actions"><button className="secondary" disabled={busy} onClick={() => { setDeleting(null); setError(''); }}>キャンセル</button><button className="danger-fill" disabled={busy} onClick={() => void remove()}>削除</button></div>
     </Modal>}
   </>;
 }
@@ -244,8 +262,7 @@ export default function App() {
   const [copyNotice, setCopyNotice] = useState(''), [manualCopy, setManualCopy] = useState<string | null>(null), [copyBusy, setCopyBusy] = useState(false);
   const copyLock = useRef(false);
   const [clearing, setClearing] = useState<Entry[] | null>(null);
-  const [presetDialog, setPresetDialog] = useState<'create' | 'load' | null>(null), [adding, setAdding] = useState(false);
-  const pickImage = useRef<(() => void) | null>(null);
+  const [presetDialog, setPresetDialog] = useState<'create' | 'load' | null>(null), [imageVersion, setImageVersion] = useState(0);
   const init = async () => {
     setLoadError(false); setStorageError('');
     try {
@@ -400,17 +417,21 @@ export default function App() {
       <div className="calendar-swipe" {...swipeHandlers}><div className="weekday-grid">{weekdays.map((w, i) => <span key={w} className={`weekday-${i}`}>{w}</span>)}</div><div ref={gridRef} className="calendar-grid">{calendarDays(month.year, month.month).map((date, index) => { const key = dateKey(date), has = !!data.days[key]?.entries.length || !!data.days[key]?.title.trim(); return <button key={index} className={`calendar-day weekday-${(date.getDay() + 6) % 7} ${date.getMonth() !== month.month ? 'outside-month' : ''} ${key === today ? 'is-today' : ''}`} aria-label={`${key}${key === today ? ' 今日' : ''}${has ? ' 予定あり' : ''}`} onClick={() => selectDate(key)}><span className="day-number">{date.getDate()}</span><span className={`event-dot ${has ? 'visible' : ''}`} aria-hidden="true" /></button>; })}</div></div>
       <FeatureMemo initial={data.featureMemo ?? ''} onDraft={featureMemo => textUpdate({ ...saver.data!, featureMemo })} onFlush={flush} />
     </section> : <section className="day-detail" aria-label="日別予定">
-      <div className="day-meta"><DayTitle key={selected} initial={day.title} onChange={title => textUpdate(setDay(saver.data!, selected, { title }))} onFlush={flush} /><button className="icon-button add-time" aria-label="時刻・画像を追加" onClick={() => { flush(); setAdding(true); }}>＋</button></div>
+      <div className="day-meta"><DayTitle key={selected} initial={day.title} onChange={title => textUpdate(setDay(saver.data!, selected, { title }))} onFlush={flush} /><button className="icon-button add-time" aria-label="時刻を追加" onClick={() => { flush(); setEditor({ mode: 'new', entry: { id: createId(), time: '', nextDay: false, freeTitle: '', titleId: null, elapsedTitle: '' } }); }}>＋</button></div>
       <div className="schedule-area">
         <div className="timeline">{timelineRows(day.entries).map(row => { const key = `${row.kind}:${row.entry.id}`; return <Fragment key={key}><div className={`timeline-row ${row.kind}-row`} data-entry-id={row.entry.id}>
           <span className="current-slot" aria-label={active === key ? '現在の予定' : undefined}>{active === key && <span className="current-icon">▶</span>}</span>
           {row.kind === 'time' ? <div className="entry-content"><button className="entry-time" aria-label={`${pointTime(row.entry)}を修正`} onClick={() => { flush(); setEditor({ mode: 'edit', entry: { ...saver.data!.days[selected].entries.find(e => e.id === row.entry.id)! } }); }}>{pointTime(row.entry)}</button><span className="entry-title" title={displayTitle(row.entry, data.titles)}>{displayTitle(row.entry, data.titles)}</span></div> : <ElapsedContent entry={row.entry} minutes={row.minutes} onDraft={value => textUpdate(setElapsedTitle(saver.data!, selected, row.entry.id, value))} onFlush={flush} />}
         </div></Fragment>; })}</div>
-        {db.current && <DayImages key={selected} db={db.current} date={selected} pickRef={pickImage} />}
+        {db.current && <DayImages key={selected} db={db.current} date={selected} version={imageVersion} />}
       </div>
       <MemoField key={selected} date={selected} initialValue={day.memo} onDraft={draftMemo} onFlush={flush} />
     </section>}
-    {editor && data && selected && <EntryEditor key={editor.entry.id} state={editor} data={data} onCancel={() => setEditor(null)} onSave={async (entry, created) => {
+    {editor && data && selected && <EntryEditor key={editor.entry.id} state={editor} data={data} onCancel={() => setEditor(null)} onAddImages={async files => {
+      // 1枚ずつ保存し、失敗したらそこで止める（それまでに保存した画像は残す）。
+      try { for (const file of files) await addImage(db.current!, selected, file, createId()); }
+      finally { setImageVersion(v => v + 1); }
+    }} onSave={async (entry, created) => {
       let next = saver.data!;
       for (const option of created) next = saveOption(next, option);
       await commitTimeChange(saveEntry(next, selected, entry));
@@ -422,10 +443,6 @@ export default function App() {
       await commitTimeChange(clearEntries(saver.data!, selected)); setClearing(null);
     }} />}
     {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items"><button disabled={copyBusy} onClick={() => { setManager('titles'); setMenu(false); setEditor(null); }}>予定タイトル一覧<Icon name="right" /></button><button disabled={copyBusy} onClick={() => { setManager('data'); setMenu(false); setEditor(null); }}>データ管理<Icon name="right" /></button>{selected && !manager && <button disabled={copyBusy} onClick={event => { void copyForAi(event.currentTarget.closest('section')!); }}>AI確認用コピー<Icon name="right" /></button>}{selected && !manager && <button className="danger" disabled={copyBusy} onClick={startClear}>この日の予定を全削除<Icon name="right" /></button>}{selected && !manager && <button disabled={copyBusy || !hasEntries} onClick={() => openPreset('create')}>プリセット作成<Icon name="right" /></button>}{selected && !manager && <button disabled={copyBusy} onClick={() => openPreset('load')}>プリセット読み込み<Icon name="right" /></button>}</nav>}</Modal>}
-    {adding && selected && <Modal title="追加" onClose={() => setAdding(false)}><nav className="menu-items">
-      <button onClick={() => { setAdding(false); setEditor({ mode: 'new', entry: { id: createId(), time: '', nextDay: false, freeTitle: '', titleId: null, elapsedTitle: '' } }); }}>時刻を追加<Icon name="right" /></button>
-      <button onClick={() => { pickImage.current?.(); setAdding(false); }}>画像を追加<Icon name="right" /></button>
-    </nav></Modal>}
     {presetDialog === 'create' && data && selected && <PresetCreate data={data} onCancel={() => setPresetDialog(null)} onSave={async name => {
       await commitData(savePreset(saver.data!, selected, name)); setPresetDialog(null); setCopyNotice(`プリセット「${name.trim()}」を保存しました`);
     }} />}

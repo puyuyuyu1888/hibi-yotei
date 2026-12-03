@@ -3,7 +3,7 @@ import { add,day,drag,exported,fixture,manage,open,stored,swipe,today } from './
 test.beforeEach(async({page})=>open(page));
 test('2行の時刻入力と自由入力＋選択、自動整列、交互の経過時間行、320/390px表示',async({page})=>{
   await day(page);await add(page,'10:00','作業開始');await add(page,'08:00','起床');
-  await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();await page.getByLabel('時刻',{exact:true}).fill('08:30');await page.getByLabel('自由入力タイトル').fill('朝の');
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await page.getByLabel('時刻',{exact:true}).fill('08:30');await page.getByLabel('自由入力タイトル').fill('朝の');
   const select=page.getByRole('combobox',{name:'タイトル選択'});await select.selectOption('title-1');await select.selectOption('');await expect(page.getByLabel('自由入力タイトル')).toHaveValue('朝の');await select.selectOption('title-1');expect(await select.getAttribute('multiple')).toBeNull();
   for(const width of [320,390]){await page.setViewportSize({width,height:740});const boxes=await page.locator('.editor-control-row').evaluate(el=>Array.from(el.children).map(c=>{const b=c.getBoundingClientRect();return b.y+b.height/2;}));expect(Math.max(...boxes)-Math.min(...boxes)).toBeLessThan(1);expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
   await page.setViewportSize({width:320,height:740});await page.screenshot({path:'test-results/input-320.png',fullPage:true});
@@ -12,7 +12,7 @@ test('2行の時刻入力と自由入力＋選択、自動整列、交互の経�
   await page.setViewportSize({width:320,height:740});await page.screenshot({path:'test-results/schedule-320.png',fullPage:true});
 });
 test('重複・未入力を拒否し、編集と翌日指定で再整列する',async({page})=>{
-  await day(page);await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();await page.getByLabel('時刻',{exact:true}).fill('09:00');await page.getByRole('button',{name:'決定'}).click();await expect(page.getByRole('alert')).toContainText('タイトル');await page.getByLabel('自由入力タイトル').fill('外出');await page.getByRole('button',{name:'決定'}).click();
+  await day(page);await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await page.getByLabel('時刻',{exact:true}).fill('09:00');await page.getByRole('button',{name:'決定'}).click();await expect(page.getByRole('alert')).toContainText('タイトル');await page.getByLabel('自由入力タイトル').fill('外出');await page.getByRole('button',{name:'決定'}).click();
   await add(page,'09:00','重複','',false,false);await expect(page.getByRole('alert')).toContainText('同じ時刻');await page.getByRole('checkbox',{name:'翌日'}).check();await page.getByRole('button',{name:'決定'}).click();await expect(page.locator('.entry-time')).toHaveText(['09:00','翌09:00']);await expect(page.locator('.elapsed-content')).toHaveText('（24時間）');
   await add(page,'08:00','','title-0');await page.locator('.time-row .entry-time').first().click();await page.getByLabel('時刻',{exact:true}).fill('10:00');await page.getByRole('button',{name:'決定'}).click();await expect(page.locator('.entry-time')).toHaveText(['09:00','10:00','翌09:00']);
   await page.locator('.time-row .entry-time').nth(1).click();await page.getByLabel('時刻',{exact:true}).fill('09:00');await page.getByRole('button',{name:'決定'}).click();await expect(page.getByRole('alert')).toContainText('同じ時刻');await page.getByRole('button',{name:'キャンセル',exact:true}).click();await expect(page.locator('.entry-time')).toHaveText(['09:00','10:00','翌09:00']);
@@ -28,21 +28,21 @@ test('区間タイトルの自動保存、分割・削除確認・統合とIDに
 test('候補の追加・改名・削除・タッチ並べ替えと参照タイトルを維持する',async({page})=>{
   await day(page);await add(page,'08:00','朝の','title-1');await manage(page,'予定タイトル一覧');await page.getByRole('button',{name:'準備',exact:true}).click();await page.getByLabel('名前',{exact:true}).fill('支度');await page.getByRole('button',{name:'保存',exact:true}).click();await drag(page,1,0);await expect(page.locator('.option-row').first()).toHaveText('支度');
   await page.getByRole('button',{name:'支度を削除'}).click();await page.getByRole('dialog').getByRole('button',{name:'削除',exact:true}).click();await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect(page.locator('.time-row .entry-title')).toHaveText('朝の支度');
-  await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();await page.getByLabel('タイトル選択').selectOption('__add_option__');await page.getByLabel('新しいタイトル選択名').fill('集合');await page.getByRole('button',{name:'追加',exact:true}).click();await expect(page.getByLabel('タイトル選択')).not.toHaveValue('');await page.getByLabel('時刻',{exact:true}).fill('09:00');await page.getByRole('button',{name:'決定'}).click();await expect(page.locator('.time-row .entry-title')).toHaveText(['朝の支度','集合']);
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await page.getByLabel('タイトル選択').selectOption('__add_option__');await page.getByLabel('新しいタイトル選択名').fill('集合');await page.getByRole('button',{name:'追加',exact:true}).click();await expect(page.getByLabel('タイトル選択')).not.toHaveValue('');await page.getByLabel('時刻',{exact:true}).fill('09:00');await page.getByRole('button',{name:'決定'}).click();await expect(page.locator('.time-row .entry-title')).toHaveText(['朝の支度','集合']);
 });
 
 test('追加カードは背景・キャンセル・Escで下書きを破棄し、内部操作では閉じない',async({page})=>{
   await day(page);const original=await stored(page);
   await expect(page.getByRole('button',{name:'＋ 時刻入力',exact:true})).toHaveCount(0);
-  await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();const card=page.getByRole('dialog',{name:'新規時刻入力'});
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();const card=page.getByRole('dialog',{name:'新規時刻入力'});
   await expect(card).toBeVisible();await expect(card.getByRole('button',{name:'削除',exact:true})).toHaveCount(0);await expect(page.locator('dialog[open]')).toHaveCount(1);await expect(page.locator('.day-detail')).toBeAttached();
   expect(await card.evaluate(el=>getComputedStyle(el,'::backdrop').backgroundColor)).toBe('rgba(0, 0, 0, 0.7)');
   await page.getByLabel('時刻',{exact:true}).fill('08:00');await page.getByLabel('自由入力タイトル').fill('中断する');await page.getByRole('checkbox',{name:'翌日'}).check();
   await card.locator('.modal-header h2').click();await expect(card).toBeVisible();expect(await stored(page)).toEqual(original);
   await page.mouse.click(2,2);await expect(card).toHaveCount(0);expect(await stored(page)).toEqual(original);
-  await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();await expect(page.getByLabel('時刻',{exact:true})).toHaveValue('');await expect(page.getByRole('checkbox',{name:'翌日'})).not.toBeChecked();
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await expect(page.getByLabel('時刻',{exact:true})).toHaveValue('');await expect(page.getByRole('checkbox',{name:'翌日'})).not.toBeChecked();
   await page.getByLabel('自由入力タイトル').fill('キャンセルする');await page.getByRole('button',{name:'キャンセル',exact:true}).click();await expect(card).toHaveCount(0);expect(await stored(page)).toEqual(original);
-  await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();await page.getByLabel('タイトル選択').selectOption('__add_option__');await page.getByLabel('新しいタイトル選択名').fill('破棄する候補');await page.getByRole('button',{name:'追加',exact:true}).click();await page.keyboard.press('Escape');await expect(card).toHaveCount(0);expect(await stored(page)).toEqual(original);
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await page.getByLabel('タイトル選択').selectOption('__add_option__');await page.getByLabel('新しいタイトル選択名').fill('破棄する候補');await page.getByRole('button',{name:'追加',exact:true}).click();await page.keyboard.press('Escape');await expect(card).toHaveCount(0);expect(await stored(page)).toEqual(original);
 });
 
 test('時刻部分だけからIDに対応する修正カードを開き、中断時は元の予定を維持する',async({page})=>{
@@ -70,7 +70,7 @@ test('背景スクロールを抑止し、閉じた後に一覧位置を復元�
 });
 
 test('小さな可視領域でもカード内をスクロールして決定・キャンセルを操作できる',async({page})=>{
-  await day(page);await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();await page.getByRole('button',{name:'時刻を追加'}).click();await page.getByLabel('時刻',{exact:true}).fill('08:00');await page.getByLabel('自由入力タイトル').fill('キーボード表示相当');await page.getByLabel('自由入力タイトル').focus();
+  await day(page);await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await page.getByLabel('時刻',{exact:true}).fill('08:00');await page.getByLabel('自由入力タイトル').fill('キーボード表示相当');await page.getByLabel('自由入力タイトル').focus();
   await page.setViewportSize({width:320,height:280});await page.getByLabel('タイトル選択').selectOption('__add_option__');await page.getByLabel('新しいタイトル選択名').fill('新候補');await page.getByRole('button',{name:'追加',exact:true}).scrollIntoViewIfNeeded();await page.getByRole('button',{name:'追加',exact:true}).click();
   const card=page.getByRole('dialog',{name:'新規時刻入力'}),box=await card.boundingBox();expect(box!.x).toBeGreaterThanOrEqual(0);expect(box!.x+box!.width).toBeLessThanOrEqual(320);expect(box!.y).toBeGreaterThanOrEqual(0);expect(box!.y+box!.height).toBeLessThanOrEqual(280);expect(await card.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBe(true);
   await page.getByRole('button',{name:'決定'}).scrollIntoViewIfNeeded();await page.getByRole('button',{name:'決定'}).click();await expect(card).toHaveCount(0);await expect(page.locator('.time-row .entry-title')).toHaveText('キーボード表示相当新候補');
@@ -80,7 +80,7 @@ test('小さな可視領域でもカード内をスクロールして決定・�
 test('AI確認用コピーは日別画面のメニューだけに表示し、既存の画面配置を変えない',async({page})=>{
   await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'予定タイトル一覧',exact:true})).toBeVisible();await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:'予定一覧',exact:true}).click();await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await page.getByRole('button',{name:/11月6日/}).click();await expect(page.locator('.day-meta button')).toHaveCount(1);await expect(page.locator('.day-meta button')).toHaveAccessibleName('時刻・画像を追加');await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toBeVisible();await page.getByRole('button',{name:'予定タイトル一覧',exact:true}).click();
+  await page.getByRole('button',{name:/11月6日/}).click();await expect(page.locator('.day-meta button')).toHaveCount(1);await expect(page.locator('.day-meta button')).toHaveAccessibleName('時刻を追加');await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toBeVisible();await page.getByRole('button',{name:'予定タイトル一覧',exact:true}).click();
   await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);
 });
 
@@ -290,21 +290,60 @@ test('全体メモはカレンダーの下に保存済みの内容をそのま�
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.getByRole('textbox',{name:'全体メモ',exact:true})).toBeVisible();expect(await overscroll()).toEqual(['none','none']);
 });
 const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
-const addImages=async(page:Page,count=1)=>{await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'画像を追加',exact:true}).click();await (await chooser).setFiles(Array.from({length:count},(_,i)=>({name:`shot${i}.png`,mimeType:'image/png',buffer:png})));};
-test('＋から画像を追加し、一覧表示・タップで拡大・確認して削除でき、再読み込み後も残り、予定データやバックアップには含めない',async({page},info)=>{
+// 1000×500 の画像を作る（表示サイズと縦横比の確認用）。
+const wideImage=async(page:Page)=>Buffer.from((await page.evaluate(()=>{const c=document.createElement('canvas');c.width=1000;c.height=500;const g=c.getContext('2d')!;g.fillStyle='#4a90d9';g.fillRect(0,0,1000,500);return c.toDataURL('image/png');})).split(',')[1],'base64');
+const chooseImages=async(page:Page,files:{name:string;buffer:Buffer}[])=>{const chooser=page.waitForEvent('filechooser');await page.getByRole('button',{name:'画像追加',exact:true}).click();await (await chooser).setFiles(files.map(f=>({...f,mimeType:'image/png'})));};
+const images=(page:Page)=>page.getByRole('group',{name:'画像'}).getByRole('img');
+test('＋ですぐ新規時刻入力を開き、カードの下の「画像追加」で画像を保存しても入力中の内容は残る。画像は縦に並び、横幅の90%で縦横比を保つ',async({page},info)=>{
   const data=fixture();await stored(page,data);await page.reload();await day(page);
-  await page.getByRole('button',{name:'時刻・画像を追加',exact:true}).click();expect(await page.locator('.menu-items button').allTextContents()).toEqual(['時刻を追加','画像を追加']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await addImages(page,2);const thumbs=page.getByRole('button',{name:/^画像\dを拡大$/});await expect(thumbs).toHaveCount(2);
-  expect(await page.locator('.day-image img').first().evaluate(el=>(el as HTMLImageElement).complete&&(el as HTMLImageElement).naturalWidth)).toBe(1);
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();const card=page.getByRole('dialog',{name:'新規時刻入力',exact:true});await expect(card).toBeVisible();
+  const add=page.getByRole('button',{name:'画像追加',exact:true});
+  const place=await page.evaluate(()=>{const s=document.querySelector('dialog[open]>section')!.getBoundingClientRect(),b=[...document.querySelectorAll('dialog[open] button')].find(x=>x.textContent==='画像追加')!.getBoundingClientRect();return{below:b.top>=s.bottom,right:Math.abs(b.right-s.right)<1};});
+  expect(place.below).toBe(true);expect(place.right).toBe(true);
+  await page.getByLabel('時刻',{exact:true}).fill('07:15');await page.getByLabel('自由入力タイトル').fill('途中の入力');
+  const wide=await wideImage(page);await chooseImages(page,[{name:'wide.png',buffer:wide},{name:'small.png',buffer:png}]);
+  await expect(images(page)).toHaveCount(2);await expect(card).toBeVisible();await expect(page.getByLabel('時刻',{exact:true})).toHaveValue('07:15');await expect(page.getByLabel('自由入力タイトル')).toHaveValue('途中の入力');
   expect(await stored(page)).toEqual(data);
-  for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
-  await page.reload();await day(page);await expect(thumbs).toHaveCount(2);await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page,'2026-11-07');await expect(thumbs).toHaveCount(0);await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page);
-  await thumbs.first().click();const dialog=page.getByRole('dialog',{name:'画像1',exact:true});await expect(dialog.getByRole('img',{name:'画像1'})).toBeVisible();
-  await dialog.getByRole('button',{name:'削除',exact:true}).click();await expect(page.getByRole('dialog',{name:'画像を削除',exact:true})).toContainText('この画像を削除しますか？');await page.getByRole('button',{name:'キャンセル',exact:true}).click();await expect(thumbs).toHaveCount(2);
-  await page.getByRole('button',{name:'削除',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'削除',exact:true}).click();await expect(page.getByRole('dialog')).toHaveCount(0);await expect(thumbs).toHaveCount(1);
-  await page.reload();await day(page);await expect(thumbs).toHaveCount(1);
-  await manage(page);const backup=await exported(page,info.outputPath('images-backup.json'));expect(backup.data).toEqual(data);expect(JSON.stringify(backup)).not.toContain('image');
+  const chooser=page.waitForEvent('filechooser');await add.click();await (await chooser).setFiles([]);await expect(images(page)).toHaveCount(2);await expect(card).toBeVisible();await expect(card.getByRole('alert')).toHaveCount(0);
+  await page.evaluate(()=>{const original=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){if(String(key).startsWith('image:')){IDBObjectStore.prototype.put=original;throw new DOMException('Full','QuotaExceededError');}return original.call(this,value,key);};});
+  await chooseImages(page,[{name:'fail.png',buffer:png}]);await expect(card.getByRole('alert')).toContainText('容量');await expect(images(page)).toHaveCount(2);await expect(card).toBeVisible();await expect(page.getByLabel('自由入力タイトル')).toHaveValue('途中の入力');
+  await page.getByRole('button',{name:'決定',exact:true}).click();await expect(card).toHaveCount(0);await expect(page.locator('.time-row .entry-title')).toContainText(['途中の入力']);
+  await page.getByRole('button',{name:'07:15を修正'}).click();await expect(page.getByRole('dialog',{name:'時刻の修正'})).toBeVisible();await expect(add).toHaveCount(0);await page.getByRole('button',{name:'キャンセル',exact:true}).click();
+  for(const width of [320,390,412]){
+    await page.setViewportSize({width,height:740});
+    const layout=await page.locator('.day-images img').evaluateAll(list=>list.map(el=>{const r=el.getBoundingClientRect();return{w:r.width,h:r.height,center:r.left+r.width/2};}));
+    expect(layout[0].w).toBeCloseTo(Math.min(width*0.9,432),0);expect(layout[0].h).toBeCloseTo(layout[0].w/2,0);expect(layout[0].center).toBeCloseTo(width/2,0);
+    expect(layout[1]).toMatchObject({w:1,h:1});expect(layout[1].center).toBeCloseTo(width/2,0);
+    const order=await page.locator('.day-images img').evaluateAll(list=>list.map(el=>el.getBoundingClientRect().top));expect(order[1]).toBeGreaterThan(order[0]);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  }
+  await images(page).first().click();await expect(page.locator('dialog[open]')).toHaveCount(0);
+  const order=await page.locator('.day-detail').evaluate(el=>[...el.querySelectorAll('.timeline,.day-images,.day-memo')].map(e=>e.className));expect(order).toEqual(['timeline','day-images','day-memo']);
+  await page.reload();await day(page);await expect(images(page)).toHaveCount(2);await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page,'2026-11-07');await expect(images(page)).toHaveCount(0);
+  await manage(page);const backup=await exported(page,info.outputPath('images-backup.json'));expect(JSON.stringify(backup)).not.toContain('image');
   expect(await page.evaluate(()=>document.querySelector('meta[http-equiv="Content-Security-Policy"]')!.getAttribute('content'))).toMatch(/img-src data: blob:;.*connect-src 'none'/);
+});
+test('画像は長押し（マウス・タッチ）や右クリックで削除の確認を出し、動かした長押しでは出さない。失敗時は残してエラー、成功で消える',async({page})=>{
+  await day(page);await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await chooseImages(page,[{name:'a.png',buffer:png},{name:'b.png',buffer:png},{name:'c.png',buffer:png}]);await expect(images(page)).toHaveCount(3);await page.getByRole('button',{name:'キャンセル',exact:true}).click();
+  await page.evaluate(()=>{for(const img of document.querySelectorAll('.day-images img'))(img as HTMLImageElement).style.cssText='width:200px;height:120px';});
+  expect(await images(page).first().evaluate(el=>[getComputedStyle(el).userSelect,(el as HTMLImageElement).draggable])).toEqual(['none',false]);
+  const confirm=page.getByRole('dialog',{name:'画像を削除',exact:true});
+  const box=(await images(page).first().boundingBox())!,cx=box.x+box.width/2,cy=box.y+box.height/2;
+  await page.mouse.move(cx,cy);await page.mouse.down();await page.waitForTimeout(250);await page.mouse.up();await expect(confirm).toHaveCount(0);
+  await page.mouse.down();await page.waitForTimeout(800);await expect(confirm).toBeVisible();await page.mouse.up();
+  await expect(confirm.locator('.confirm-text')).toHaveText('この画像を削除しますか？');await expect(confirm.getByRole('button')).toHaveText(['','キャンセル','削除']);expect(await confirm.getByRole('button',{name:'削除',exact:true}).evaluate(el=>el.className)).toBe('danger-fill');
+  await confirm.getByRole('button',{name:'キャンセル',exact:true}).click();await expect(confirm).toHaveCount(0);await expect(images(page)).toHaveCount(3);
+  const prevented=await images(page).nth(1).evaluate(el=>{const e=new MouseEvent('contextmenu',{bubbles:true,cancelable:true});el.dispatchEvent(e);return e.defaultPrevented;});expect(prevented).toBe(true);await expect(confirm).toBeVisible();await confirm.getByRole('button',{name:'キャンセル',exact:true}).click();
+  await images(page).nth(1).click({button:'right'});await expect(confirm).toBeVisible();await confirm.getByRole('button',{name:'キャンセル',exact:true}).click();
+  const session=await page.context().newCDPSession(page);
+  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:cx,y:cy}]});for(let i=1;i<=4;i++)await session.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:cx,y:cy-i*10}]});await page.waitForTimeout(800);await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await expect(confirm).toHaveCount(0);
+  await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:cx,y:cy}]});await page.waitForTimeout(800);await expect(confirm).toBeVisible();await session.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});await session.detach();
+  const ids=await page.evaluate(async()=>{const r=indexedDB.open(`hibi-timeline-v2:file:${location.pathname}`,1);const db=await new Promise<IDBDatabase>(ok=>{r.onsuccess=()=>ok(r.result);});const keys=await new Promise<IDBValidKey[]>(ok=>{const q=db.transaction('app').objectStore('app').getAllKeys();q.onsuccess=()=>ok(q.result);});db.close();return keys.filter(k=>String(k).startsWith('image:')).length;});expect(ids).toBe(3);
+  await page.evaluate(()=>{const original=IDBObjectStore.prototype.delete;IDBObjectStore.prototype.delete=function(key){IDBObjectStore.prototype.delete=original;throw new DOMException('失敗','UnknownError');};});
+  await confirm.getByRole('button',{name:'削除',exact:true}).click();await expect(confirm.getByRole('alert')).toBeVisible();await expect(confirm).toBeVisible();await expect(images(page)).toHaveCount(3);
+  await confirm.getByRole('button',{name:'削除',exact:true}).click();await expect(confirm).toHaveCount(0);await expect(images(page)).toHaveCount(2);
+  await page.reload();await day(page);await expect(images(page)).toHaveCount(2);
 });
 test('プリセットを作成（同名は上書き確認）・読み込み（上書き／追加／キャンセル）・名前変更・削除でき、再起動後も残る',async({page})=>{
   const data=fixture();await stored(page,data);await page.reload();
