@@ -40,3 +40,11 @@
 
 /* プリセット管理（一覧）とプリセット編集画面。 */
 .preset-manage-row .option-row{padding-left:4px}.empty-presets{padding:16px 4px}.preset-meta-space{flex:1}
+
+/* 画像のタイトル：画像のすぐ上に左寄せ（画像の幅に合わせる）。1行に収まらない分は「…」で省略し、タップで全文。 */
+.day-image-item{display:table;margin:0}.image-title{display:table-caption;caption-side:top;contain:inline-size;margin:0 0 4px;font-size:12px;line-height:1.5;color:var(--muted);text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:default}.image-title.expanded{white-space:normal;overflow-wrap:anywhere}
+/* 画像の並び替え：小さなサムネイルとタイトル。 */
+.image-order{max-height:min(55dvh,420px);overflow-y:auto;overscroll-behavior:contain}.image-order .sort-row{background:transparent}.image-order-row{display:flex;align-items:center;gap:10px;flex:1;min-width:0;padding:8px 0}.image-thumb{width:48px;height:48px;object-fit:cover;border-radius:6px;flex:0 0 48px;background:var(--surface-2)}.image-order-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+/* 日別画面：横スワイプで日付を移動するため、縦のスクロールだけをブラウザーに任せる。 */
+.day-swipe{touch-action:pan-y}
+.app-shell{overflow-x:clip}

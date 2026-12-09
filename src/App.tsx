@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { activeOptions, applyPreset, calendarDays, clearEntries, createId, findPreset, LAST_PRESET_ENTRY, presetViewEntries, removePreset, renamePreset, savePreset, setPresetEntries, upsertEntry, dateKey, displayTitle, emptyDay, orderOptions, parseDate, removeEntry, removeOption, saveEntry, saveOption, setDay, setElapsedTitle, type Data, type Entry, type Option, type Preset } from './model';
-import { addImage, deleteImage, listImages, loadData, openAppDatabase, persistData, replaceData, type AppDatabase } from './storage';
+import { addImage, deleteImage, listImages, setImageOrder, setImageTitle, loadData, openAppDatabase, persistData, replaceData, type AppDatabase } from './storage';
 import { Autosave, autosaveKey } from './autosave';
 import { currentTimelineRow, formatElapsed, pointTime, timelineRows } from './timeline';
 import { SortableList } from './SortableList';
@@ -169,46 +169,93 @@ function FeatureMemo({ initial, onDraft, onFlush }: { initial: string; onDraft: 
 }
 const errorText = (error: unknown, fallback: string) => (error as DOMException)?.name === 'QuotaExceededError' ? '保存容量が不足しています。' : (error as Error)?.message || fallback;
 // 日ごとの画像。端末内（IndexedDB）にだけ保存し、予定データやバックアップには含めない。
-// 追加した順に1枚ずつ縦に並べる。長押し（約0.5秒）か右クリックで削除の確認を出す。
+// 並び順どおりに1枚ずつ縦に並べ、タイトルがあれば画像のすぐ上に出す。長押し（約0.5秒）か右クリックでメニューを出す。
 const LONG_PRESS_MS = 500, LONG_PRESS_MOVE = 10;
+type ImageItem = { id: string; url: string; title: string };
+// 画像のタイトル。1行に収まらないときは「…」で省略し、タップで全文と1行を切り替える。
+function ImageTitle({ title }: { title: string }) {
+  const [expanded, setExpanded] = useState(false);
+  return <figcaption className={`image-title${expanded ? ' expanded' : ''}`} onClick={e => {
+    const el = e.currentTarget;
+    if (expanded || el.scrollWidth > el.clientWidth + 1) setExpanded(!expanded);
+  }}>{title}</figcaption>;
+}
+function ImageTitleEditor({ item, onSave, onCancel }: { item: ImageItem; onSave: (title: string) => Promise<void>; onCancel: () => void }) {
+  const [title, setTitle] = useState(item.title), { error, saving, run } = useSubmit();
+  const submit = () => void run(() => onSave(title));
+  return <Modal className="time-modal" title="タイトル変更" busy={saving} onClose={onCancel}>
+    <form className="option-editor" noValidate onSubmit={e => { e.preventDefault(); submit(); }}><label>タイトル<input autoFocus value={title} disabled={saving} onChange={e => setTitle(e.target.value)} /></label></form>
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={onCancel}>キャンセル</button><button className="primary" disabled={saving} onClick={submit}>決定</button></div>
+  </Modal>;
+}
+// 並び替え：小さなサムネイルとタイトルの一覧をドラッグで並べ替え、「決定」で保存する。
+function ImageOrderEditor({ items, onSave, onCancel }: { items: ImageItem[]; onSave: (items: ImageItem[]) => Promise<void>; onCancel: () => void }) {
+  const [order, setOrder] = useState(items), { error, saving, run } = useSubmit();
+  return <Modal className="time-modal" title="並び替え" busy={saving} onClose={onCancel}>
+    <div className="image-order"><SortableList items={order} onChange={setOrder} label={item => item.title || `画像${items.indexOf(item) + 1}`} render={item => <div className="image-order-row">
+      <img className="image-thumb" src={item.url} alt="" draggable={false} /><span className="image-order-title">{item.title || `画像${items.indexOf(item) + 1}`}</span>
+    </div>} /></div>
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={onCancel}>キャンセル</button><button className="primary" disabled={saving} onClick={() => void run(() => onSave(order))}>決定</button></div>
+  </Modal>;
+}
+type ImageAction = { kind: 'menu' | 'title' | 'order' | 'delete'; id: string };
 function DayImages({ db, date, version }: { db: AppDatabase; date: string; version: number }) {
-  const [items, setItems] = useState<{ id: string; url: string }[]>([]), [error, setError] = useState('');
-  const [deleting, setDeleting] = useState<string | null>(null), [busy, setBusy] = useState(false);
+  const [items, setItems] = useState<ImageItem[]>([]), [error, setError] = useState('');
+  const [action, setAction] = useState<ImageAction | null>(null), [busy, setBusy] = useState(false);
   const press = useRef<{ id: number; x: number; y: number; timer: number } | null>(null);
   useEffect(() => {
     let live = true; const urls: string[] = [];
     listImages(db, date).then(list => {
       if (!live) return;
-      setItems(list.map(image => { const url = URL.createObjectURL(image.blob); urls.push(url); return { id: image.id, url }; }));
+      setItems(list.map(image => { const url = URL.createObjectURL(image.blob); urls.push(url); return { id: image.id, url, title: image.title ?? '' }; }));
     }).catch(() => { if (live) setError('画像を読み込めませんでした。'); });
     return () => { live = false; urls.forEach(url => URL.revokeObjectURL(url)); };
   }, [db, date, version]);
   const cancelPress = () => { if (press.current) { clearTimeout(press.current.timer); press.current = null; } };
   useEffect(() => cancelPress, []);
-  const ask = (id: string) => { cancelPress(); setError(''); setDeleting(id); };
+  const open = (id: string) => { cancelPress(); setError(''); setAction({ kind: 'menu', id }); };
+  const close = () => { setAction(null); setError(''); };
+  const item = action ? items.find(i => i.id === action.id) : undefined;
   const remove = async () => {
-    if (!deleting || busy) return;
+    if (!action || busy) return;
     setBusy(true); setError('');
-    try { await deleteImage(db, date, deleting); setItems(old => old.filter(item => item.id !== deleting)); setDeleting(null); }
+    try { await deleteImage(db, date, action.id); setItems(old => old.filter(i => i.id !== action.id)); setAction(null); }
     catch (error) { setError(errorText(error, '画像を削除できませんでした。')); }
     finally { setBusy(false); }
   };
   return <>
-    {error && !deleting && <p className="field-error" role="alert">{error}</p>}
-    {items.length > 0 && <div className="day-images" role="group" aria-label="画像">{items.map((item, index) => <img key={item.id} className="day-image" src={item.url} alt={`画像${index + 1}`} draggable={false}
-      onPointerDown={e => {
-        if (e.pointerType === 'mouse' && e.button !== 0) return;
-        cancelPress();
-        press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => ask(item.id), LONG_PRESS_MS) };
-      }}
-      onPointerMove={e => { const p = press.current; if (p && p.id === e.pointerId && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_MOVE) cancelPress(); }}
-      onPointerUp={cancelPress} onPointerCancel={cancelPress} onPointerLeave={cancelPress}
-      // Android の長押しメニュー（画像の保存・共有など）とパソコンの右クリックメニューを出さず、確認画面にする。
-      onContextMenu={e => { e.preventDefault(); if (!deleting) ask(item.id); }} />)}</div>}
-    {deleting && <Modal className="time-modal" title="画像を削除" busy={busy} onClose={() => { setDeleting(null); setError(''); }}>
+    {error && !action && <p className="field-error" role="alert">{error}</p>}
+    {items.length > 0 && <div className="day-images" role="group" aria-label="画像">{items.map((image, index) => <figure key={image.id} className="day-image-item">
+      {image.title && <ImageTitle title={image.title} />}
+      <img className="day-image" src={image.url} alt={image.title || `画像${index + 1}`} draggable={false}
+        onPointerDown={e => {
+          if (e.pointerType === 'mouse' && e.button !== 0) return;
+          cancelPress();
+          press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: window.setTimeout(() => open(image.id), LONG_PRESS_MS) };
+        }}
+        onPointerMove={e => { const p = press.current; if (p && p.id === e.pointerId && Math.hypot(e.clientX - p.x, e.clientY - p.y) > LONG_PRESS_MOVE) cancelPress(); }}
+        onPointerUp={cancelPress} onPointerCancel={cancelPress} onPointerLeave={cancelPress}
+        // Android の長押しメニュー（画像の保存・共有など）とパソコンの右クリックメニューを出さず、この画像のメニューにする。
+        onContextMenu={e => { e.preventDefault(); if (!action) open(image.id); }} />
+    </figure>)}</div>}
+    {action?.kind === 'menu' && item && <Modal title="画像" onClose={close}><nav className="menu-items">
+      <button onClick={() => setAction({ kind: 'title', id: item.id })}>タイトル変更<Icon name="right" /></button>
+      {items.length >= 2 && <button onClick={() => setAction({ kind: 'order', id: item.id })}>並び替え<Icon name="right" /></button>}
+      <button className="danger" onClick={() => { setError(''); setAction({ kind: 'delete', id: item.id }); }}>削除<Icon name="right" /></button>
+    </nav></Modal>}
+    {action?.kind === 'title' && item && <ImageTitleEditor item={item} onCancel={close} onSave={async title => {
+      await setImageTitle(db, date, item.id, title);
+      setItems(old => old.map(i => i.id === item.id ? { ...i, title: title.trim() } : i)); setAction(null);
+    }} />}
+    {action?.kind === 'order' && <ImageOrderEditor items={items} onCancel={close} onSave={async order => {
+      await setImageOrder(db, date, order.map(i => i.id)); setItems(order); setAction(null);
+    }} />}
+    {action?.kind === 'delete' && <Modal className="time-modal" title="画像を削除" busy={busy} onClose={close}>
       <p className="confirm-text">この画像を削除しますか？</p>
       {error && <p className="field-error" role="alert">{error}</p>}
-      <div className="confirm-actions"><button className="secondary" disabled={busy} onClick={() => { setDeleting(null); setError(''); }}>キャンセル</button><button className="danger-fill" disabled={busy} onClick={() => void remove()}>削除</button></div>
+      <div className="confirm-actions"><button className="secondary" disabled={busy} onClick={close}>キャンセル</button><button className="danger-fill" disabled={busy} onClick={() => void remove()}>削除</button></div>
     </Modal>}
   </>;
 }
@@ -340,8 +387,12 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   const update = (next: Data) => { if (!busy) { saver.update(next, true); setData(next); } };
   const textUpdate = (next: Data) => { if (!busy) saver.update(next); };
   const draftMemo = useCallback((date: string, memo: string) => { if (saver.data) saver.update(setDay(saver.data, date, { memo })); }, [saver]);
-  const selectDate = (key: string) => { flush(); setSelected(key); setEditor(null); };
-  const back = () => { if (busy) return; flush(); if (presetView) { setPresetView(null); setPresetEditor(null); } else if (manager) setManager(null); else if (selected) { setSelected(null); setEditor(null); } else setView('calendar'); };
+  const selectDate = (key: string) => { flush(); setDaySlide(''); setSelected(key); setEditor(null); };
+  const back = () => { if (busy) return; flush(); if (presetView) { setPresetView(null); setPresetEditor(null); } else if (manager) setManager(null); else if (selected) {
+    // 1日ずつ戻らず元の画面へ。カレンダーから来たときは最後に表示していた日の月を表示する。
+    if (view === 'calendar') { const last = parseDate(selected); setSlide(''); setMonth({ year: last.getFullYear(), month: last.getMonth() }); }
+    setSelected(null); setEditor(null); setDaySlide('');
+  } else setView('calendar'); };
   const importData = async (replacement: Data) => {
     await saver.prepareImport(); const restored = await replaceData(db.current!, replacement); saver.acceptSaved(restored);
     setData(restored); setStorageError(''); setSelected(null); setEditor(null); setManager(null); setPresetView(null); setPresetEditor(null);
@@ -443,6 +494,52 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
     grid.classList.remove('slide-next', 'slide-prev');
     if (slide) { void grid.offsetWidth; grid.classList.add(`slide-${slide}`); }
   }, [month, slide]);
+  // 日別画面の日付移動（横スワイプ・← →キー）。入力中・カードやメニューが開いているとき・プリセット編集画面では動かさない。
+  const [daySlide, setDaySlide] = useState<'' | 'next' | 'prev'>('');
+  const daySwipe = useRef<{ id: number; x: number; y: number } | null>(null), daySwipedAt = useRef(-Infinity), dayRef = useRef<HTMLElement>(null);
+  const dayScreen = !!selected && !manager && !presetView;
+  const typing = () => !!(document.activeElement as Element | null)?.closest?.('input,textarea,select,[contenteditable]');
+  const canMoveDay = () => dayScreen && !editor && !menu && !clearing && !presetDialog && !document.querySelector('dialog[open]') && !typing();
+  const moveDay = (delta: number) => {
+    if (!selected) return;
+    flush(); // 入力途中のメモ・日付タイトル・経過時間タイトルを保存してから移る
+    const next = parseDate(selected); next.setDate(next.getDate() + delta);
+    setDaySlide(delta > 0 ? 'next' : 'prev'); setSelected(dateKey(next)); setEditor(null);
+  };
+  const moveDayRef = useRef(moveDay), canMoveDayRef = useRef(canMoveDay);
+  moveDayRef.current = moveDay; canMoveDayRef.current = canMoveDay;
+  useEffect(() => {
+    if (!dayScreen) return;
+    const keydown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !canMoveDayRef.current()) return;
+      if ((e.target as Element | null)?.closest?.('input,textarea,select,[contenteditable]')) return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); moveDayRef.current(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); moveDayRef.current(1); }
+    };
+    window.addEventListener('keydown', keydown);
+    return () => window.removeEventListener('keydown', keydown);
+  }, [dayScreen]);
+  const daySwipeHandlers = {
+    onPointerDown: (e: ReactPointerEvent) => {
+      const edge = 24; daySwipedAt.current = -Infinity;
+      // 入力欄・メモ欄・日付タイトルの上や、画面の左右の端から始めた操作は扱わない。
+      daySwipe.current = !e.isPrimary || e.button !== 0 || e.clientX < edge || e.clientX > window.innerWidth - edge || (e.target as Element).closest('input,textarea,select,[contenteditable]') || !canMoveDay() ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
+    },
+    onPointerUp: (e: ReactPointerEvent) => {
+      const start = daySwipe.current; daySwipe.current = null;
+      if (!start || start.id !== e.pointerId || !canMoveDay()) return;
+      const dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (Math.abs(dx) >= 50 && Math.abs(dx) >= 1.5 * Math.abs(dy)) { daySwipedAt.current = e.timeStamp; moveDay(dx < 0 ? 1 : -1); }
+    },
+    onPointerCancel: () => { daySwipe.current = null; },
+    // スワイプ直後のクリックは、時刻や経過時間行のタップとして扱わない。
+    onClickCapture: (e: ReactMouseEvent) => { if (e.timeStamp - daySwipedAt.current < 600) { e.preventDefault(); e.stopPropagation(); } daySwipedAt.current = -Infinity; },
+  };
+  useLayoutEffect(() => {
+    const el = dayRef.current; if (!el) return;
+    el.classList.remove('slide-next', 'slide-prev');
+    if (daySlide) { void el.offsetWidth; el.classList.add(`slide-${daySlide}`); }
+  }, [selected, daySlide]);
   const day = data && selected ? data.days[selected] ?? emptyDay() : emptyDay();
   const today = dateKey(now), selectedDate = selected ? parseDate(selected) : null;
   const active = selected ? currentTimelineRow(selected, day.entries, now) : undefined;
@@ -466,7 +563,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
       <div className="month-navigation"><div><span className="year-label">{month.year}</span><h2>{month.month + 1}<span>月</span></h2></div><div className="month-controls"><button className="today-button" onClick={() => { listPosition.current = null; setView('ten-days'); }}>予定一覧</button>{(month.year !== now.getFullYear() || month.month !== now.getMonth()) && <button className="today-button" onClick={() => { setSlide(''); setMonth({ year: now.getFullYear(), month: now.getMonth() }); }}>今月</button>}<button className="icon-button" aria-label="メニュー" disabled={busy} onClick={openMenu}><Icon name="menu" /></button></div></div>
       <div className="calendar-swipe" {...swipeHandlers}><div className="weekday-grid">{weekdays.map((w, i) => <span key={w} className={`weekday-${i}`}>{w}</span>)}</div><div ref={gridRef} className="calendar-grid">{calendarDays(month.year, month.month).map((date, index) => { const key = dateKey(date), has = !!data.days[key]?.entries.length || !!data.days[key]?.title.trim(); return <button key={index} className={`calendar-day weekday-${(date.getDay() + 6) % 7} ${date.getMonth() !== month.month ? 'outside-month' : ''} ${key === today ? 'is-today' : ''}`} aria-label={`${key}${key === today ? ' 今日' : ''}${has ? ' 予定あり' : ''}`} onClick={() => selectDate(key)}><span className="day-number">{date.getDate()}</span><span className={`event-dot ${has ? 'visible' : ''}`} aria-hidden="true" /></button>; })}</div></div>
       <FeatureMemo initial={data.featureMemo ?? ''} onDraft={featureMemo => textUpdate({ ...saver.data!, featureMemo })} onFlush={flush} />
-    </section> : <section className="day-detail" aria-label="日別予定">
+    </section> : <section className="day-detail day-swipe" aria-label="日別予定" ref={dayRef} {...daySwipeHandlers}>
       <div className="day-meta"><DayTitle key={selected} initial={day.title} onChange={title => textUpdate(setDay(saver.data!, selected, { title }))} onFlush={flush} /><button className="icon-button add-time" aria-label="時刻を追加" onClick={() => { flush(); setEditor({ mode: 'new', entry: { id: createId(), time: '', nextDay: false, freeTitle: '', titleId: null, elapsedTitle: '' } }); }}>＋</button></div>
       <div className="schedule-area">
         <Timeline entries={day.entries} titles={data.titles} active={active} onFlush={flush} onEdit={id => { flush(); setEditor({ mode: 'edit', entry: { ...saver.data!.days[selected].entries.find(e => e.id === id)! } }); }} onElapsedDraft={(id, value) => textUpdate(setElapsedTitle(saver.data!, selected, id, value))} />

@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { initialData, saveEntry, setDay } from './model';
-import { loadData, openAppDatabase, openDatabase, persistData, replaceData } from './storage';
+import { addImage, listImages, loadData, openAppDatabase, openDatabase, persistData, replaceData, setImageOrder, setImageTitle, sortImages } from './storage';
 const databases: IDBDatabase[]=[];
 const open=async()=>{const db=await openDatabase(crypto.randomUUID());databases.push(db);return db;};
 afterEach(()=>{databases.splice(0).forEach(db=>db.close());vi.unstubAllGlobals();localStorage.clear();});
@@ -44,4 +44,20 @@ it('代替保存の容量不足は既存データを保持し、両方不可な�
 });
 it('壊れた保存データを初期値で上書きしない',async()=>{
   vi.stubGlobal('indexedDB',undefined);const db=await openAppDatabase();if(!('mode'in db)||db.mode!=='local')throw Error();db.storage.setItem(db.key,'{bad');await expect(loadData(db)).rejects.toThrow();expect(db.storage.getItem(db.key)).toBe('{bad');
+});
+it('画像のタイトルと並び順を保存し、項目のない既存の画像はタイトル空欄・追加した順で扱い、予定データには影響しない',async()=>{
+  const db=await open(),blob=new Blob(['x'],{type:'image/png'});
+  // 既存の画像（title・order なし）を追加した順と違う順で保存しておく。
+  await new Promise<void>(ok=>{const tx=db.transaction('app','readwrite'),s=tx.objectStore('app');s.put({id:'b',date:'2026-11-06',blob,createdAt:2},'image:2026-11-06:b');s.put({id:'a',date:'2026-11-06',blob,createdAt:1},'image:2026-11-06:a');tx.oncomplete=()=>ok();});
+  await addImage(db,'2026-11-06',blob,'c',3);await addImage(db,'2026-11-07',blob,'other',0);
+  expect((await listImages(db,'2026-11-06')).map(i=>[i.id,i.title,i.order])).toEqual([['a',undefined,undefined],['b',undefined,undefined],['c',undefined,undefined]]);
+  await setImageTitle(db,'2026-11-06','b','  説明  ');expect((await listImages(db,'2026-11-06')).find(i=>i.id==='b')!.title).toBe('説明');
+  await setImageTitle(db,'2026-11-06','b','   ');expect('title' in (await listImages(db,'2026-11-06')).find(i=>i.id==='b')!).toBe(false);
+  await expect(setImageTitle(db,'2026-11-06','b','1行目\n2行目')).rejects.toThrow('1行');
+  await setImageOrder(db,'2026-11-06',['c','a','b']);expect((await listImages(db,'2026-11-06')).map(i=>[i.id,i.order])).toEqual([['c',0],['a',1],['b',2]]);
+  await addImage(db,'2026-11-06',blob,'d',0);expect((await listImages(db,'2026-11-06')).map(i=>i.id)).toEqual(['c','a','b','d']);
+  await expect(setImageOrder(db,'2026-11-06',['c','a'])).rejects.toThrow('開き直して');expect((await listImages(db,'2026-11-06')).map(i=>i.id)).toEqual(['c','a','b','d']);
+  expect((await listImages(db,'2026-11-07')).map(i=>[i.id,i.order])).toEqual([['other',undefined]]);
+  expect(await loadData(db)).toEqual(initialData());
+  expect(sortImages([{createdAt:5},{createdAt:1,order:3},{createdAt:9,order:0},{createdAt:2}])).toEqual([{createdAt:9,order:0},{createdAt:1,order:3},{createdAt:2},{createdAt:5}]);
 });
