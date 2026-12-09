@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
-import { activeOptions, applyPreset, calendarDays, clearEntries, createId, findPreset, removePreset, renamePreset, savePreset, dateKey, displayTitle, emptyDay, orderOptions, parseDate, removeEntry, removeOption, saveEntry, saveOption, setDay, setElapsedTitle, type Data, type Entry, type Option, type Preset } from './model';
+import { activeOptions, applyPreset, calendarDays, clearEntries, createId, findPreset, LAST_PRESET_ENTRY, presetViewEntries, removePreset, renamePreset, savePreset, setPresetEntries, upsertEntry, dateKey, displayTitle, emptyDay, orderOptions, parseDate, removeEntry, removeOption, saveEntry, saveOption, setDay, setElapsedTitle, type Data, type Entry, type Option, type Preset } from './model';
 import { addImage, deleteImage, listImages, loadData, openAppDatabase, persistData, replaceData, type AppDatabase } from './storage';
 import { Autosave, autosaveKey } from './autosave';
 import { currentTimelineRow, formatElapsed, pointTime, timelineRows } from './timeline';
@@ -16,9 +16,11 @@ function Icon({ name }: { name: 'back' | 'left' | 'right' | 'menu' | 'trash' | '
   return <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[name]} /></svg>;
 }
 type EditorState = { mode: 'new' | 'edit'; entry: Entry };
-function EntryEditor({ state, data, onSave, onCancel, onDelete, onAddImages }: {
+function EntryEditor({ state, data, onSave, onCancel, onDelete, onAddImages, deleteBlocked }: {
   state: EditorState; data: Data; onSave: (entry: Entry, created: Option[]) => Promise<void>; onCancel: () => void; onDelete: () => Promise<void>;
   onAddImages?: (files: File[]) => Promise<void>;
+  // 削除できないときの理由（プリセットの最後の時刻など）。あれば確認画面に進まず、カード内に表示する。
+  deleteBlocked?: string;
 }) {
   const [draft, setDraft] = useState({ ...state.entry }), [created, setCreated] = useState<Option[]>([]);
   const [error, setError] = useState(''), [adding, setAdding] = useState(false), [confirmDelete, setConfirmDelete] = useState(false), [saving, setSaving] = useState(false);
@@ -62,7 +64,7 @@ function EntryEditor({ state, data, onSave, onCancel, onDelete, onAddImages }: {
         </div>
         <div className="editor-control-row"><button className="primary" type="submit" disabled={adding}>決定</button><button className="secondary" type="button" onClick={onCancel}>キャンセル</button><label className="check-label"><input type="checkbox" checked={draft.nextDay} onChange={e => patch({ nextDay: e.target.checked })} />翌日</label></div>
         {error && <p className="field-error" role="alert">{error}</p>}
-        {state.mode === 'edit' && <button className="danger text-button" type="button" onClick={() => { setError(''); setConfirmDelete(true); }}>削除</button>}
+        {state.mode === 'edit' && <button className="danger text-button" type="button" onClick={() => { if (deleteBlocked) { setError(deleteBlocked); return; } setError(''); setConfirmDelete(true); }}>削除</button>}
       </fieldset>
     </form>}
   </Modal>;
@@ -82,6 +84,15 @@ function ElapsedContent({ entry, minutes, onDraft, onFlush }: { entry: Entry; mi
   const duration = `（${formatElapsed(minutes)}）`;
   return editing ? <div className="elapsed-content"><input autoFocus aria-label="経過時間タイトル" value={text} onChange={e => { setText(e.target.value); onDraft(e.target.value); }} onBlur={() => { onFlush(); setEditing(false); }} onKeyDown={e => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) e.currentTarget.blur(); }} /><span className="entry-duration">{duration}</span></div>
     : <button className="elapsed-content" aria-label={`${text}${duration}を編集`} onClick={() => setEditing(true)}><span className="entry-title">{text}</span><span className="entry-duration">{duration}</span></button>;
+}
+// 時刻・経過時間の一覧（日別画面とプリセット編集画面で共通）。
+function Timeline({ entries, titles, active, onEdit, onElapsedDraft, onFlush }: {
+  entries: Entry[]; titles: Option[]; active?: string; onEdit: (id: string) => void; onElapsedDraft: (id: string, value: string) => void; onFlush: () => void;
+}) {
+  return <div className="timeline">{timelineRows(entries).map(row => { const key = `${row.kind}:${row.entry.id}`; return <Fragment key={key}><div className={`timeline-row ${row.kind}-row`} data-entry-id={row.entry.id}>
+    <span className="current-slot" aria-label={active === key ? '現在の予定' : undefined}>{active === key && <span className="current-icon">▶</span>}</span>
+    {row.kind === 'time' ? <div className="entry-content"><button className="entry-time" aria-label={`${pointTime(row.entry)}を修正`} onClick={() => onEdit(row.entry.id)}>{pointTime(row.entry)}</button><span className="entry-title" title={displayTitle(row.entry, titles)}>{displayTitle(row.entry, titles)}</span></div> : <ElapsedContent entry={row.entry} minutes={row.minutes} onDraft={value => onElapsedDraft(row.entry.id, value)} onFlush={onFlush} />}
+  </div></Fragment>; })}</div>;
 }
 function Manager({ data, update }: { data: Data; update: (data: Data) => void }) {
   const [edit, setEdit] = useState<Option | null>(null), [name, setName] = useState(''), [deleting, setDeleting] = useState<Option | null>(null), [error, setError] = useState('');
@@ -227,29 +238,52 @@ function PresetCreate({ data, onSave, onCancel }: { data: Data; onSave: (name: s
     <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={() => overwrite ? setOverwrite(false) : onCancel()}>キャンセル</button><button className="primary" disabled={saving} onClick={submit}>{overwrite ? '上書き' : '保存'}</button></div>
   </Modal>;
 }
-type PresetStep = { kind: 'list' } | { kind: 'apply'; preset: Preset } | { kind: 'rename'; preset: Preset; name: string } | { kind: 'remove'; preset: Preset };
-function PresetLoad({ data, hasEntries, onApply, onRename, onRemove, onCancel }: {
-  data: Data; hasEntries: boolean; onApply: (preset: Preset, mode: 'replace' | 'add') => Promise<void>; onRename: (preset: Preset, name: string) => Promise<void>; onRemove: (preset: Preset) => Promise<void>; onCancel: () => void;
+// プリセット読み込み：一覧から選んでその日に反映するだけの画面（名前の変更・削除は「プリセット管理」で行う）。
+function PresetLoad({ data, hasEntries, onApply, onCancel }: {
+  data: Data; hasEntries: boolean; onApply: (preset: Preset, mode: 'replace' | 'add') => Promise<void>; onCancel: () => void;
 }) {
-  const [step, setStep] = useState<PresetStep>({ kind: 'list' }), { error, setError, saving, run } = useSubmit();
-  const presets = data.presets ?? [], toList = () => { setError(''); setStep({ kind: 'list' }); };
-  const title = step.kind === 'rename' ? 'プリセット名の変更' : step.kind === 'remove' ? 'プリセットを削除' : 'プリセット読み込み';
-  return <Modal className="time-modal" title={title} busy={saving} onClose={onCancel}>
-    {step.kind === 'list' ? presets.length ? <div className="preset-list">{presets.map(preset => <div className="preset-row" key={preset.id}>
-      <button className="option-row" disabled={saving} aria-label={`${preset.name}を読み込む`} onClick={() => { setError(''); if (hasEntries) setStep({ kind: 'apply', preset }); else void run(() => onApply(preset, 'add')); }}><span className="preset-name">{preset.name}</span><span className="preset-count">{preset.entries.length}件</span></button>
-      <button className="icon-button" disabled={saving} aria-label={`${preset.name}の名前を変更`} onClick={() => { setError(''); setStep({ kind: 'rename', preset, name: preset.name }); }}><Icon name="edit" /></button>
-      <button className="icon-button danger" disabled={saving} aria-label={`${preset.name}を削除`} onClick={() => { setError(''); setStep({ kind: 'remove', preset }); }}><Icon name="trash" /></button>
-    </div>)}</div> : <p className="confirm-text">プリセットがありません</p>
-    : step.kind === 'apply' ? <p className="confirm-text">この日にはすでに予定があります。「{step.preset.name}」を上書きしますか？ それとも今の予定に追加しますか？</p>
-    : step.kind === 'remove' ? <p className="confirm-text">「{step.preset.name}」を削除しますか？</p>
-    : <form className="option-editor" noValidate onSubmit={e => { e.preventDefault(); void run(() => onRename(step.preset, step.name).then(toList)); }}><label>名前<input autoFocus value={step.name} disabled={saving} onChange={e => setStep({ ...step, name: e.target.value })} /></label></form>}
+  const [applying, setApplying] = useState<Preset | null>(null), { error, setError, saving, run } = useSubmit();
+  const presets = data.presets ?? [];
+  return <Modal className="time-modal" title="プリセット読み込み" busy={saving} onClose={onCancel}>
+    {applying ? <p className="confirm-text">この日にはすでに予定があります。「{applying.name}」を上書きしますか？ それとも今の予定に追加しますか？</p>
+      : presets.length ? <div className="preset-list">{presets.map(preset => <div className="preset-row" key={preset.id}>
+        <button className="option-row" disabled={saving} aria-label={`${preset.name}を読み込む`} onClick={() => { setError(''); if (hasEntries) setApplying(preset); else void run(() => onApply(preset, 'add')); }}><span className="preset-name">{preset.name}</span><span className="preset-count">{preset.entries.length}件</span></button>
+      </div>)}</div> : <p className="confirm-text">プリセットがありません</p>}
     {error && <p className="field-error" role="alert">{error}</p>}
-    {step.kind === 'apply' ? <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={toList}>キャンセル</button><button className="secondary" disabled={saving} onClick={() => void run(() => onApply(step.preset, 'add'))}>追加</button><button className="primary" disabled={saving} onClick={() => void run(() => onApply(step.preset, 'replace'))}>上書き</button></div>
-      : step.kind === 'remove' ? <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={toList}>キャンセル</button><button className="danger-fill" disabled={saving} onClick={() => void run(() => onRemove(step.preset).then(toList))}>削除</button></div>
-      : step.kind === 'rename' ? <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={toList}>キャンセル</button><button className="primary" disabled={saving} onClick={() => void run(() => onRename(step.preset, step.name).then(toList))}>保存</button></div> : null}
+    {applying && <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={() => { setError(''); setApplying(null); }}>キャンセル</button><button className="secondary" disabled={saving} onClick={() => void run(() => onApply(applying, 'add'))}>追加</button><button className="primary" disabled={saving} onClick={() => void run(() => onApply(applying, 'replace'))}>上書き</button></div>}
   </Modal>;
 }
-export default function App() {
+// プリセットの名前の変更（同じ名前は不可）。プリセット管理の一覧と編集画面のメニューで共通。
+function PresetRename({ preset, onSave, onCancel }: { preset: Preset; onSave: (name: string) => Promise<void>; onCancel: () => void }) {
+  const [name, setName] = useState(preset.name), { error, saving, run } = useSubmit();
+  const submit = () => void run(() => onSave(name));
+  return <Modal className="time-modal" title="プリセット名の変更" busy={saving} onClose={onCancel}>
+    <form className="option-editor" noValidate onSubmit={e => { e.preventDefault(); submit(); }}><label>名前<input autoFocus value={name} disabled={saving} onChange={e => setName(e.target.value)} /></label></form>
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={onCancel}>キャンセル</button><button className="primary" disabled={saving} onClick={submit}>保存</button></div>
+  </Modal>;
+}
+// プリセットの削除（確認あり）。
+function PresetDelete({ preset, onConfirm, onCancel }: { preset: Preset; onConfirm: () => Promise<void>; onCancel: () => void }) {
+  const { error, saving, run } = useSubmit();
+  return <Modal className="time-modal" title="プリセットを削除" busy={saving} onClose={onCancel}>
+    <p className="confirm-text">「{preset.name}」を削除しますか？</p>
+    {error && <p className="field-error" role="alert">{error}</p>}
+    <div className="confirm-actions"><button className="secondary" disabled={saving} onClick={onCancel}>キャンセル</button><button className="danger-fill" disabled={saving} onClick={() => void run(onConfirm)}>削除</button></div>
+  </Modal>;
+}
+type PresetAction = { kind: 'rename' | 'remove'; preset: Preset };
+// プリセット管理（一覧）：名前だけを並べ、行をタップすると編集画面を開く。新しいプリセットはここでは作らない。
+function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset: Preset) => void; onAction: (action: PresetAction) => void }) {
+  const presets = data.presets ?? [];
+  return <div className="manager">
+    {presets.length ? presets.map(preset => <div className="sort-row preset-manage-row" key={preset.id}>
+      <button className="option-row" aria-label={`${preset.name}を編集`} onClick={() => onOpen(preset)}>{preset.name}</button>
+      <button className="icon-button" aria-label={`${preset.name}の名前を変更`} onClick={() => onAction({ kind: 'rename', preset })}><Icon name="edit" /></button>
+      <button className="icon-button danger" aria-label={`${preset.name}を削除`} onClick={() => onAction({ kind: 'remove', preset })}><Icon name="trash" /></button>
+    </div>) : <p className="confirm-text empty-presets">プリセットがありません</p>}
+  </div>;
+}export default function App() {
   const [data, setData] = useState<Data | null>(null), [storageError, setStorageError] = useState(''), [storageNotice, setStorageNotice] = useState(''), [loadError, setLoadError] = useState(false);
   const db = useRef<AppDatabase | null>(null), saverRef = useRef<Autosave | null>(null);
   saverRef.current ??= new Autosave({ key: autosaveKey(), save: async next => { await persistData(db.current!, next); setStorageError(''); }, onError: error => setStorageError((error as DOMException)?.name === 'QuotaExceededError' ? '保存容量が不足しています。入力内容は保持しています。' : '保存できませんでした。入力内容は保持しています。') });
@@ -257,12 +291,16 @@ export default function App() {
   const [now, setNow] = useState(() => new Date()), [month, setMonth] = useState(() => ({ year: new Date().getFullYear(), month: new Date().getMonth() }));
   const [selected, setSelected] = useState<string | null>(null), [view, setView] = useState<'calendar' | 'ten-days'>('calendar');
   const listPosition = useRef<ListPosition | null>(null);
-  const [menu, setMenu] = useState(false), [manager, setManager] = useState<'titles' | 'data' | null>(null), [busy, setBusy] = useState(false);
+  const [menu, setMenu] = useState(false), [manager, setManager] = useState<'titles' | 'data' | 'presets' | null>(null), [busy, setBusy] = useState(false);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [copyNotice, setCopyNotice] = useState(''), [manualCopy, setManualCopy] = useState<string | null>(null), [copyBusy, setCopyBusy] = useState(false);
   const copyLock = useRef(false);
   const [clearing, setClearing] = useState<Entry[] | null>(null);
-  const [presetDialog, setPresetDialog] = useState<'create' | 'load' | null>(null), [imageVersion, setImageVersion] = useState(0);
+  const [presetDialog, setPresetDialog] = useState<'choose' | 'create' | 'load' | null>(null), [imageVersion, setImageVersion] = useState(0);
+  // プリセット編集画面：開いている間だけ時刻に ID を付けて、日別画面と同じ部品で編集する。
+  const [presetView, setPresetView] = useState<{ id: string; entries: Entry[] } | null>(null), [presetEditor, setPresetEditor] = useState<EditorState | null>(null);
+  const [presetAction, setPresetAction] = useState<PresetAction | null>(null), presetViewRef = useRef(presetView);
+  presetViewRef.current = presetView;
   const init = async () => {
     setLoadError(false); setStorageError('');
     try {
@@ -303,10 +341,10 @@ export default function App() {
   const textUpdate = (next: Data) => { if (!busy) saver.update(next); };
   const draftMemo = useCallback((date: string, memo: string) => { if (saver.data) saver.update(setDay(saver.data, date, { memo })); }, [saver]);
   const selectDate = (key: string) => { flush(); setSelected(key); setEditor(null); };
-  const back = () => { if (busy) return; flush(); if (manager) setManager(null); else if (selected) { setSelected(null); setEditor(null); } else setView('calendar'); };
+  const back = () => { if (busy) return; flush(); if (presetView) { setPresetView(null); setPresetEditor(null); } else if (manager) setManager(null); else if (selected) { setSelected(null); setEditor(null); } else setView('calendar'); };
   const importData = async (replacement: Data) => {
     await saver.prepareImport(); const restored = await replaceData(db.current!, replacement); saver.acceptSaved(restored);
-    setData(restored); setStorageError(''); setSelected(null); setEditor(null); setManager(null);
+    setData(restored); setStorageError(''); setSelected(null); setEditor(null); setManager(null); setPresetView(null); setPresetEditor(null);
   };
   const commitTimeChange = async (next: Data) => {
     await saver.flush();
@@ -339,10 +377,15 @@ export default function App() {
     saver.acceptSaved(next); setData(next); setStorageError('');
   };
   const hasEntries = !!(data && selected && data.days[selected]?.entries.length);
-  const openPreset = (kind: 'create' | 'load') => {
-    if (!selected || manager) return;
-    flush(); setMenu(false); setCopyNotice(''); setEditor(null); setPresetDialog(kind);
+  // メニューの「プリセット管理」：日別画面では作成・読み込み・編集を選ぶ画面を出し、それ以外の画面では一覧へ移る。
+  const openPresets = () => {
+    flush(); setMenu(false); setCopyNotice(''); setEditor(null);
+    if (selected && !manager) setPresetDialog('choose'); else setManager('presets');
   };
+  const presetName = presetView ? data?.presets?.find(p => p.id === presetView.id)?.name ?? '' : '';
+  const currentPreset = presetView ? data?.presets?.find(p => p.id === presetView.id) : undefined;
+  // プリセット編集画面の変更はすぐ保存する（経過時間タイトルは自動保存と同じく少し待ってから保存）。
+  const commitPreset = async (next: Data, entries: Entry[]) => { await commitData(next); setPresetView(old => old && { ...old, entries }); };
   const openMenu = () => { flush(); setManualCopy(null); setCopyNotice(''); setMenu(true); };
   const calendarScreen = !selected && !manager && view === 'calendar';
   // カレンダー画面のスクロール位置。ほかの画面へ移るときは上から表示し、戻ったら元の位置に戻す。
@@ -403,26 +446,30 @@ export default function App() {
   const day = data && selected ? data.days[selected] ?? emptyDay() : emptyDay();
   const today = dateKey(now), selectedDate = selected ? parseDate(selected) : null;
   const active = selected ? currentTimelineRow(selected, day.entries, now) : undefined;
-  const headerTitle = manager ? manager === 'data' ? 'データ管理' : '予定タイトル一覧' : selectedDate ? `${selectedDate.getMonth() + 1}月${selectedDate.getDate()}日` : view === 'ten-days' ? '予定一覧' : 'スケジュール';
+  const headerTitle = manager ? manager === 'data' ? 'データ管理' : manager === 'presets' ? presetView ? presetName : 'プリセット管理' : '予定タイトル一覧' : selectedDate ? `${selectedDate.getMonth() + 1}月${selectedDate.getDate()}日` : view === 'ten-days' ? '予定一覧' : 'スケジュール';
   return <main className={`app-shell${calendarScreen ? ' no-header' : ''}`}>
     {!calendarScreen && <header className="app-header">
-      {(selected || manager || view === 'ten-days') ? <button className="icon-button back-button" aria-label={manager ? '管理画面を閉じる' : selected && view === 'ten-days' ? '予定一覧に戻る' : 'カレンダーに戻る'} disabled={busy} onClick={back}><Icon name="back" /></button> : <span className="brand-mark" aria-hidden="true">日</span>}
+      {(selected || manager || view === 'ten-days') ? <button className="icon-button back-button" aria-label={presetView ? 'プリセット管理に戻る' : manager ? '管理画面を閉じる' : selected && view === 'ten-days' ? '予定一覧に戻る' : 'カレンダーに戻る'} disabled={busy} onClick={back}><Icon name="back" /></button> : <span className="brand-mark" aria-hidden="true">日</span>}
       <div className="header-title"><h1>{headerTitle}</h1>{selectedDate && !manager && <span className={`date-weekday weekday-${(selectedDate.getDay() + 6) % 7}`}>{['日', '月', '火', '水', '木', '金', '土'][selectedDate.getDay()]}曜日{selected === today ? ' ・ 今日' : ''}</span>}</div>
       <button className="icon-button" aria-label="メニュー" disabled={busy} onClick={openMenu}><Icon name="menu" /></button>
     </header>}
     {storageNotice && <div className="storage-error" role="alert">{storageNotice}</div>}
     {storageError && <div className="storage-error" role="alert"><span>{storageError}</span><button disabled={busy} onClick={() => loadError ? void init() : flush()}>再試行</button></div>}
-    {!data ? <div className="loading" role="status">{loadError ? '読み込みエラー' : '読み込み中…'}</div> : manager === 'data' ? <DataManager getData={() => saver.data!} onImport={importData} onBusyChange={setBusy} /> : manager ? <Manager data={data} update={update} /> : !selected && view === 'ten-days' ? <TenDayList data={data} today={now} position={listPosition} onSelect={selectDate} /> : !selected ? <section className="calendar" aria-label="月間カレンダー">
+    {!data ? <div className="loading" role="status">{loadError ? '読み込みエラー' : '読み込み中…'}</div> : manager === 'data' ? <DataManager getData={() => saver.data!} onImport={importData} onBusyChange={setBusy} /> : manager === 'presets' ? presetView ? <section className="day-detail preset-detail" aria-label="プリセットの時刻">
+      <div className="day-meta preset-meta"><span className="preset-meta-space" /><button className="icon-button add-time" aria-label="時刻を追加" onClick={() => { flush(); setPresetEditor({ mode: 'new', entry: { id: createId(), time: '', nextDay: false, freeTitle: '', titleId: null, elapsedTitle: '' } }); }}>＋</button></div>
+      <div className="schedule-area"><Timeline entries={presetView.entries} titles={data.titles} onFlush={flush} onEdit={id => { flush(); setPresetEditor({ mode: 'edit', entry: { ...presetView.entries.find(e => e.id === id)! } }); }} onElapsedDraft={(id, value) => {
+        const view = presetViewRef.current; if (!view || /[\r\n]/.test(value)) return;
+        const entries = view.entries.map(e => e.id === id ? { ...e, elapsedTitle: value } : e);
+        setPresetView({ ...view, entries }); textUpdate(setPresetEntries(saver.data!, view.id, entries));
+      }} /></div>
+    </section> : <PresetManager data={data} onAction={setPresetAction} onOpen={preset => { flush(); setPresetView({ id: preset.id, entries: presetViewEntries(preset) }); }} /> : manager ? <Manager data={data} update={update} /> : !selected && view === 'ten-days' ? <TenDayList data={data} today={now} position={listPosition} onSelect={selectDate} /> : !selected ? <section className="calendar" aria-label="月間カレンダー">
       <div className="month-navigation"><div><span className="year-label">{month.year}</span><h2>{month.month + 1}<span>月</span></h2></div><div className="month-controls"><button className="today-button" onClick={() => { listPosition.current = null; setView('ten-days'); }}>予定一覧</button>{(month.year !== now.getFullYear() || month.month !== now.getMonth()) && <button className="today-button" onClick={() => { setSlide(''); setMonth({ year: now.getFullYear(), month: now.getMonth() }); }}>今月</button>}<button className="icon-button" aria-label="メニュー" disabled={busy} onClick={openMenu}><Icon name="menu" /></button></div></div>
       <div className="calendar-swipe" {...swipeHandlers}><div className="weekday-grid">{weekdays.map((w, i) => <span key={w} className={`weekday-${i}`}>{w}</span>)}</div><div ref={gridRef} className="calendar-grid">{calendarDays(month.year, month.month).map((date, index) => { const key = dateKey(date), has = !!data.days[key]?.entries.length || !!data.days[key]?.title.trim(); return <button key={index} className={`calendar-day weekday-${(date.getDay() + 6) % 7} ${date.getMonth() !== month.month ? 'outside-month' : ''} ${key === today ? 'is-today' : ''}`} aria-label={`${key}${key === today ? ' 今日' : ''}${has ? ' 予定あり' : ''}`} onClick={() => selectDate(key)}><span className="day-number">{date.getDate()}</span><span className={`event-dot ${has ? 'visible' : ''}`} aria-hidden="true" /></button>; })}</div></div>
       <FeatureMemo initial={data.featureMemo ?? ''} onDraft={featureMemo => textUpdate({ ...saver.data!, featureMemo })} onFlush={flush} />
     </section> : <section className="day-detail" aria-label="日別予定">
       <div className="day-meta"><DayTitle key={selected} initial={day.title} onChange={title => textUpdate(setDay(saver.data!, selected, { title }))} onFlush={flush} /><button className="icon-button add-time" aria-label="時刻を追加" onClick={() => { flush(); setEditor({ mode: 'new', entry: { id: createId(), time: '', nextDay: false, freeTitle: '', titleId: null, elapsedTitle: '' } }); }}>＋</button></div>
       <div className="schedule-area">
-        <div className="timeline">{timelineRows(day.entries).map(row => { const key = `${row.kind}:${row.entry.id}`; return <Fragment key={key}><div className={`timeline-row ${row.kind}-row`} data-entry-id={row.entry.id}>
-          <span className="current-slot" aria-label={active === key ? '現在の予定' : undefined}>{active === key && <span className="current-icon">▶</span>}</span>
-          {row.kind === 'time' ? <div className="entry-content"><button className="entry-time" aria-label={`${pointTime(row.entry)}を修正`} onClick={() => { flush(); setEditor({ mode: 'edit', entry: { ...saver.data!.days[selected].entries.find(e => e.id === row.entry.id)! } }); }}>{pointTime(row.entry)}</button><span className="entry-title" title={displayTitle(row.entry, data.titles)}>{displayTitle(row.entry, data.titles)}</span></div> : <ElapsedContent entry={row.entry} minutes={row.minutes} onDraft={value => textUpdate(setElapsedTitle(saver.data!, selected, row.entry.id, value))} onFlush={flush} />}
-        </div></Fragment>; })}</div>
+        <Timeline entries={day.entries} titles={data.titles} active={active} onFlush={flush} onEdit={id => { flush(); setEditor({ mode: 'edit', entry: { ...saver.data!.days[selected].entries.find(e => e.id === id)! } }); }} onElapsedDraft={(id, value) => textUpdate(setElapsedTitle(saver.data!, selected, id, value))} />
         {db.current && <DayImages key={selected} db={db.current} date={selected} version={imageVersion} />}
       </div>
       <MemoField key={selected} date={selected} initialValue={day.memo} onDraft={draftMemo} onFlush={flush} />
@@ -442,18 +489,49 @@ export default function App() {
     {clearing && data && selected && <ClearDayConfirm date={selected} entries={clearing} now={now} onCancel={() => setClearing(null)} onConfirm={async () => {
       await commitTimeChange(clearEntries(saver.data!, selected)); setClearing(null);
     }} />}
-    {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items"><button disabled={copyBusy} onClick={() => { setManager('titles'); setMenu(false); setEditor(null); }}>予定タイトル一覧<Icon name="right" /></button><button disabled={copyBusy} onClick={() => { setManager('data'); setMenu(false); setEditor(null); }}>データ管理<Icon name="right" /></button>{selected && !manager && <button disabled={copyBusy} onClick={event => { void copyForAi(event.currentTarget.closest('section')!); }}>AI確認用コピー<Icon name="right" /></button>}{selected && !manager && <button className="danger" disabled={copyBusy} onClick={startClear}>この日の予定を全削除<Icon name="right" /></button>}{selected && !manager && <button disabled={copyBusy || !hasEntries} onClick={() => openPreset('create')}>プリセット作成<Icon name="right" /></button>}{selected && !manager && <button disabled={copyBusy} onClick={() => openPreset('load')}>プリセット読み込み<Icon name="right" /></button>}</nav>}</Modal>}
+    {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items">{presetView ? <>
+      <button onClick={() => { setMenu(false); if (currentPreset) setPresetAction({ kind: 'rename', preset: currentPreset }); }}>名前の変更<Icon name="right" /></button>
+      <button className="danger" onClick={() => { setMenu(false); if (currentPreset) setPresetAction({ kind: 'remove', preset: currentPreset }); }}>このプリセットを削除<Icon name="right" /></button>
+    </> : <>
+      <button disabled={copyBusy} onClick={() => { setManager('titles'); setMenu(false); setEditor(null); }}>予定タイトル一覧<Icon name="right" /></button>
+      <button disabled={copyBusy} onClick={openPresets}>プリセット管理<Icon name="right" /></button>
+      <button disabled={copyBusy} onClick={() => { setManager('data'); setMenu(false); setEditor(null); }}>データ管理<Icon name="right" /></button>
+      {selected && !manager && <button disabled={copyBusy} onClick={event => { void copyForAi(event.currentTarget.closest('section')!); }}>AI確認用コピー<Icon name="right" /></button>}
+      {selected && !manager && <button className="danger" disabled={copyBusy} onClick={startClear}>この日の予定を全削除<Icon name="right" /></button>}
+    </>}</nav>}</Modal>}
     {presetDialog === 'create' && data && selected && <PresetCreate data={data} onCancel={() => setPresetDialog(null)} onSave={async name => {
       await commitData(savePreset(saver.data!, selected, name)); setPresetDialog(null); setCopyNotice(`プリセット「${name.trim()}」を保存しました`);
     }} />}
+    {presetDialog === 'choose' && selected && <Modal title="プリセット管理" onClose={() => setPresetDialog(null)}><nav className="menu-items">
+      <button disabled={!hasEntries} onClick={() => setPresetDialog('create')}>プリセット作成<Icon name="right" /></button>
+      <button onClick={() => setPresetDialog('load')}>プリセット読み込み<Icon name="right" /></button>
+      <button onClick={() => { setPresetDialog(null); setManager('presets'); }}>プリセットの編集<Icon name="right" /></button>
+    </nav></Modal>}
     {presetDialog === 'load' && data && selected && <PresetLoad data={data} hasEntries={hasEntries} onCancel={() => setPresetDialog(null)}
       onApply={async (preset, mode) => {
         const result = applyPreset(saver.data!, selected, preset.id, mode);
         await commitData(result.data); setPresetDialog(null);
         setCopyNotice(result.skipped ? `${result.added}件追加しました。${result.skipped}件は同じ時刻があるため飛ばしました` : `「${preset.name}」を読み込みました`);
-      }}
-      onRename={async (preset, name) => { await commitData(renamePreset(saver.data!, preset.id, name)); }}
-      onRemove={async preset => { await commitData(removePreset(saver.data!, preset.id)); }} />}
+      }} />}
+    {presetEditor && data && presetView && <EntryEditor key={presetEditor.entry.id} state={presetEditor} data={data} onCancel={() => setPresetEditor(null)}
+      deleteBlocked={presetView.entries.length <= 1 ? LAST_PRESET_ENTRY : undefined}
+      onSave={async (entry, created) => {
+        let next = saver.data!;
+        for (const option of created) next = saveOption(next, option);
+        const entries = upsertEntry(presetView.entries, next.titles, entry);
+        await commitPreset(setPresetEntries(next, presetView.id, entries), entries); setPresetEditor(null);
+      }} onDelete={async () => {
+        const entries = presetView.entries.filter(e => e.id !== presetEditor.entry.id);
+        await commitPreset(setPresetEntries(saver.data!, presetView.id, entries), entries); setPresetEditor(null);
+      }} />}
+    {presetAction?.kind === 'rename' && <PresetRename preset={presetAction.preset} onCancel={() => setPresetAction(null)} onSave={async name => {
+      await commitData(renamePreset(saver.data!, presetAction.preset.id, name)); setPresetAction(null);
+    }} />}
+    {presetAction?.kind === 'remove' && <PresetDelete preset={presetAction.preset} onCancel={() => setPresetAction(null)} onConfirm={async () => {
+      const id = presetAction.preset.id;
+      await commitData(removePreset(saver.data!, id)); setPresetAction(null);
+      if (presetViewRef.current?.id === id) { setPresetView(null); setPresetEditor(null); }
+    }} />}
     {copyNotice && <div className="copy-notice" role="status">{copyNotice}</div>}
   </main>;
 }

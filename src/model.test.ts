@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { validateData } from './backup';
-import { absoluteTime, activeOptions, applyPreset, calendarDays, clearEntries, displayTitle, findPreset, removePreset, renamePreset, savePreset, initialData, normalizeTime, orderOptions, removeEntry, removeOption, saveEntry, saveOption, setDay, setElapsedTitle, sortedEntries, tenDayDates, validDate, type Entry } from './model';
+import { absoluteTime, activeOptions, applyPreset, calendarDays, clearEntries, displayTitle, findPreset, LAST_PRESET_ENTRY, presetViewEntries, removePreset, renamePreset, savePreset, setPresetEntries, upsertEntry, initialData, normalizeTime, orderOptions, removeEntry, removeOption, saveEntry, saveOption, setDay, setElapsedTitle, sortedEntries, tenDayDates, validDate, type Entry } from './model';
 const entry = (id: string, time: string, nextDay = false): Entry => ({ id, time, nextDay, freeTitle: '', titleId: 'title-0', elapsedTitle: '' });
 describe('時刻・タイトルと自動配置', () => {
   it('自由入力・選択・両方を別々に保存し、空白を挿入しない', () => {
@@ -105,5 +105,19 @@ describe('プリセット', () => {
     expect(() => renamePreset(data, a.id, 'B')).toThrow('同じ名前');
     data = renamePreset(data, a.id, ' 休日 '); expect(data.presets!.map(p => p.name)).toEqual(['休日', 'B']);
     data = removePreset(data, a.id); expect(data.presets!.map(p => p.id)).toEqual([b.id]);
+  });
+});describe('プリセット編集', () => {
+  it('画面用のIDを付けて日別画面と同じルールで編集し、保存時はIDを外す。最後の1件は消せない', () => {
+    let data = savePreset(saveEntry(initialData(), '2026-11-22', { ...entry('a', '08:00'), freeTitle: '朝' }), '2026-11-22', 'P');
+    const id = data.presets![0].id, view = presetViewEntries(data.presets![0]);
+    expect(view).toHaveLength(1); expect(view[0].id).not.toBe('a');
+    let entries = upsertEntry(view, data.titles, { ...entry('n', '09:00'), freeTitle: '次' });
+    expect(() => upsertEntry(entries, data.titles, { ...entry('x', '08:00') })).toThrow('同じ時刻');
+    entries = entries.map(e => e.id === view[0].id ? { ...e, elapsedTitle: '準備' } : e);
+    data = setPresetEntries(data, id, entries);
+    expect(data.presets![0].entries).toEqual([{ time: '08:00', nextDay: false, freeTitle: '朝', titleId: 'title-0', elapsedTitle: '準備' }, { time: '09:00', nextDay: false, freeTitle: '次', titleId: 'title-0', elapsedTitle: '' }]);
+    expect(() => setPresetEntries(data, id, [])).toThrow(LAST_PRESET_ENTRY);
+    expect(data.days['2026-11-22'].entries.map(e => e.time)).toEqual(['08:00']);
+    expect(validateData(JSON.parse(JSON.stringify(data)))).toEqual(data);
   });
 });

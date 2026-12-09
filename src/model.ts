@@ -40,8 +40,14 @@ export function setDay(data: Data, key: string, patch: Partial<Day>): Data {
   return { ...data, days: { ...data.days, [key]: { ...(data.days[key] ?? emptyDay()), ...patch } } };
 }
 export function saveEntry(data: Data, date: string, draft: Entry): Data {
-  const entries = data.days[date]?.entries ?? [], existing = entries.find(e => e.id === draft.id);
   if (!draft.id.trim() || Object.entries(data.days).some(([key, day]) => key !== date && day.entries.some(e => e.id === draft.id))) throw new Error('時刻IDが不正です。');
+  return setDay(data, date, { entries: upsertEntry(data.days[date]?.entries ?? [], data.titles, draft) });
+}
+// 時刻の追加・変更（日別画面とプリセット編集画面で共通のルール）。
+export function upsertEntry(entries: readonly Entry[], titles: readonly Option[], draft: Entry): Entry[] {
+  const existing = entries.find(e => e.id === draft.id);
+  if (!draft.id.trim()) throw new Error('時刻IDが不正です。');
+  const data = { titles };
   const entry = { ...draft, time: normalizeTime(draft.time) };
   if (typeof entry.nextDay !== 'boolean') throw new Error('翌日の指定が不正です。');
   if (typeof entry.freeTitle !== 'string' || /[\r\n]/.test(entry.freeTitle)) throw new Error('タイトルを1行で入力してください。');
@@ -51,7 +57,7 @@ export function saveEntry(data: Data, date: string, draft: Entry): Data {
   if (entries.some(e => e.id !== entry.id && absoluteTime(e) === absoluteTime(entry))) throw new Error('同じ時刻が登録されています。');
   // Keep an interval title on its starting record even when that record becomes last.
   const saved = { ...entry, elapsedTitle: existing?.elapsedTitle ?? '' };
-  return setDay(data, date, { entries: existing ? entries.map(e => e.id === saved.id ? saved : e) : [...entries, saved] });
+  return existing ? entries.map(e => e.id === saved.id ? saved : e) : [...entries, saved];
 }
 export function removeEntry(data: Data, date: string, id: string): Data { return setDay(data, date, { entries: (data.days[date]?.entries ?? []).filter(e => e.id !== id) }); }
 // その日の時刻をすべて削除する（翌日指定・経過時間タイトルを含む）。日付タイトルとメモは残す。
@@ -93,6 +99,15 @@ export function renamePreset(data: Data, id: string, name: string): Data {
   if (!presets.some(p => p.id === id)) throw new Error('プリセットが見つかりません。');
   if (presets.some(p => p.id !== id && p.name === trimmed)) throw new Error('同じ名前のプリセットがあります。');
   return { ...data, presets: presets.map(p => p.id === id ? { ...p, name: trimmed } : p) };
+}
+// プリセット編集画面用。保存データの entries には ID がないため、画面を開いている間だけ使う ID を付ける。
+export function presetViewEntries(preset: Preset): Entry[] { return preset.entries.map(entry => ({ ...entry, id: createId() })); }
+export const LAST_PRESET_ENTRY = '最後の時刻は削除できません。プリセットごと削除してください。';
+// 編集後の時刻一覧をプリセットに保存する（ID は保存しない）。最後の1件は消せない。
+export function setPresetEntries(data: Data, id: string, entries: readonly Entry[]): Data {
+  if (!entries.length) throw new Error(LAST_PRESET_ENTRY);
+  if (!data.presets?.some(p => p.id === id)) throw new Error('プリセットが見つかりません。');
+  return { ...data, presets: data.presets.map(p => p.id === id ? { ...p, entries: entries.map(({ id: _id, ...rest }) => ({ ...rest })) } : p) };
 }
 export function removePreset(data: Data, id: string): Data { return { ...data, presets: (data.presets ?? []).filter(p => p.id !== id) }; }
 // プリセットをその日に反映する。replace は時刻をすべて置き換え、add は同じ絶対時刻の予定を飛ばして追加する。

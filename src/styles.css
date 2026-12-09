@@ -37,3 +37,6 @@
 /* 「新規時刻入力」カードのすぐ下（カードの外）の「画像追加」ボタン。 */
 .modal.has-footer{box-shadow:none}.modal.has-footer>section{border-radius:18px;box-shadow:0 15px 80px var(--shadow)}.modal-footer{display:flex;justify-content:flex-end;padding-top:10px}.image-add{background:var(--surface)}
 .preset-list{display:flex;flex-direction:column}.preset-row{display:flex;align-items:center;min-width:0;border-top:1px solid var(--line)}.preset-row .option-row{display:flex;align-items:center;gap:8px;padding:14px 4px}.preset-name{flex:1;min-width:0;overflow-wrap:anywhere}.preset-count{flex:0 0 auto;font-size:12px;color:var(--muted)}
+
+/* プリセット管理（一覧）とプリセット編集画面。 */
+.preset-manage-row .option-row{padding-left:4px}.empty-presets{padding:16px 4px}.preset-meta-space{flex:1}

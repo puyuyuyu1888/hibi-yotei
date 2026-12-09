@@ -178,17 +178,17 @@ test('カレンダーの点は時刻または空白以外の日付タイトル�
   expect(await stored(page)).toEqual(saved);
 });
 
-const menuOrder=['予定タイトル一覧','データ管理','AI確認用コピー','この日の予定を全削除','プリセット作成','プリセット読み込み'];
+const menuOrder=['予定タイトル一覧','プリセット管理','データ管理','AI確認用コピー','この日の予定を全削除'];
 const menuItems=(page:Page)=>page.locator('.menu-items button').allTextContents();
 test('全削除は日別画面のメニューだけに赤字で表示し、時刻がない日は「削除する予定がありません」と表示する',async({page})=>{
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['予定タイトル一覧','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['予定タイトル一覧','プリセット管理','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:'予定一覧',exact:true}).click();await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'この日の予定を全削除'})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:/11月7日/}).click();await page.getByLabel('日付タイトル').fill('タイトルだけ');await page.getByLabel('メモ').fill('メモだけ');await page.getByRole('button',{name:'メニュー',exact:true}).click();
   expect(await menuItems(page)).toEqual(menuOrder);
   const button=page.getByRole('button',{name:'この日の予定を全削除',exact:true});expect(await button.evaluate(el=>getComputedStyle(el).color)).toBe('rgb(239, 123, 114)');
   const before=await stored(page);await button.click();
   await expect(page.getByRole('status')).toHaveText('削除する予定がありません');await expect(page.locator('dialog[open]')).toHaveCount(0);expect(await stored(page)).toEqual(before);
-  await manage(page,'予定タイトル一覧');await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'この日の予定を全削除'})).toHaveCount(0);await expect(page.getByRole('button',{name:/プリセット/})).toHaveCount(0);
+  await manage(page,'予定タイトル一覧');await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'この日の予定を全削除'})).toHaveCount(0);await expect(page.getByRole('button',{name:/プリセット作成|プリセット読み込み/})).toHaveCount(0);await expect(page.getByRole('button',{name:'プリセット管理',exact:true})).toBeVisible();
 });
 
 test('全削除は確認画面で件数を示し、キャンセルでは消さず、保存失敗時は残し、削除後は再起動しても空のまま',async({browser},info)=>{
@@ -242,7 +242,7 @@ test('カレンダー画面だけヘッダーを表示せず、メニューボ�
     expect(layout).toEqual({overlap:false,order:true,menu:[44,44],sameRow:true,inside:true,scroll:true});
   }
   await swipe(page,120);await monthIs(page,2026,11);
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('dialog',{name:'メニュー',exact:true})).toBeVisible();expect(await page.locator('.menu-items button').allTextContents()).toEqual(['予定タイトル一覧','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('dialog',{name:'メニュー',exact:true})).toBeVisible();expect(await page.locator('.menu-items button').allTextContents()).toEqual(['予定タイトル一覧','プリセット管理','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:'予定一覧',exact:true}).click();await expect(page.locator('.app-header')).toHaveCount(1);await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.locator('.app-header')).toHaveCount(0);
   await day(page);await expect(page.locator('h1')).toHaveText('11月6日');await expect(page.locator('.app-header').getByRole('button',{name:'メニュー',exact:true})).toBeVisible();
   await manage(page,'予定タイトル一覧');await expect(page.locator('h1')).toHaveText('予定タイトル一覧');await page.getByRole('button',{name:'管理画面を閉じる'}).click();
@@ -345,37 +345,86 @@ test('画像は長押し（マウス・タッチ）や右クリックで削除�
   await confirm.getByRole('button',{name:'削除',exact:true}).click();await expect(confirm).toHaveCount(0);await expect(images(page)).toHaveCount(2);
   await page.reload();await day(page);await expect(images(page)).toHaveCount(2);
 });
-test('プリセットを作成（同名は上書き確認）・読み込み（上書き／追加／キャンセル）・名前変更・削除でき、再起動後も残る',async({page})=>{
+// 日別画面：メニュー →「プリセット管理」→ 選択画面の項目。
+const presetMenu=async(page:Page,item:string)=>{await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット管理',exact:true}).click();await page.getByRole('dialog',{name:'プリセット管理',exact:true}).getByRole('button',{name:item,exact:true}).click();};
+test('日別画面の「プリセット管理」から作成（同名は上書き確認）・読み込み（上書き／追加／キャンセル）ができ、読み込み画面には名前変更・削除がない',async({page})=>{
   const data=fixture();await stored(page,data);await page.reload();
   await day(page,'2026-11-07');await page.getByRole('button',{name:'メニュー',exact:true}).click();
-  expect(await menuItems(page)).toEqual(['予定タイトル一覧','データ管理','AI確認用コピー','この日の予定を全削除','プリセット作成','プリセット読み込み']);
-  await expect(page.getByRole('button',{name:'プリセット作成',exact:true})).toBeDisabled();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();
+  expect(await menuItems(page)).toEqual(menuOrder);await page.getByRole('button',{name:'プリセット管理',exact:true}).click();
+  const choose=page.getByRole('dialog',{name:'プリセット管理',exact:true});expect(await choose.locator('.menu-items button').allTextContents()).toEqual(['プリセット作成','プリセット読み込み','プリセットの編集']);
+  await expect(choose.getByRole('button',{name:'プリセット作成',exact:true})).toBeDisabled();await choose.getByRole('button',{name:'プリセット読み込み',exact:true}).click();
   await expect(page.getByRole('dialog',{name:'プリセット読み込み'})).toContainText('プリセットがありません');await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page);
-  const create=async(name:string)=>{await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット作成',exact:true}).click();await page.getByLabel('名前',{exact:true}).fill(name);await page.getByRole('button',{name:'保存',exact:true}).click();};
+  const create=async(name:string)=>{await presetMenu(page,'プリセット作成');await page.getByLabel('名前',{exact:true}).fill(name);await page.getByRole('button',{name:'保存',exact:true}).click();};
   await create('夜勤');await expect(page.getByRole('status')).toHaveText('プリセット「夜勤」を保存しました');await expect(page.locator('dialog[open]')).toHaveCount(0);
   let saved=await stored(page);expect(saved.presets).toHaveLength(1);expect(saved.presets![0]).toMatchObject({name:'夜勤',entries:[{time:'23:00',nextDay:false,freeTitle:'夜の',titleId:'title-2',elapsedTitle:'深夜作業'},{time:'01:30',nextDay:true,freeTitle:'終了',titleId:null,elapsedTitle:''}]});expect(saved.days).toEqual(data.days);
   await create('夜勤');await expect(page.getByRole('dialog',{name:'プリセットを上書き'})).toContainText('「夜勤」はすでにあります。上書きしますか？');await page.getByRole('button',{name:'キャンセル',exact:true}).click();await page.getByRole('button',{name:'キャンセル',exact:true}).click();expect(await stored(page)).toEqual(saved);
   await create('夜勤');await page.getByRole('button',{name:'上書き',exact:true}).click();await expect(page.locator('dialog[open]')).toHaveCount(0);expect((await stored(page)).presets).toHaveLength(1);
-  const load=async(key:string)=>{await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page,key);await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();};
-  await load('2026-11-07');await expect(page.getByRole('button',{name:'夜勤を読み込む'})).toContainText('夜勤2件');await page.getByRole('button',{name:'夜勤を読み込む'}).click();
+  const load=async(key:string)=>{await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page,key);await presetMenu(page,'プリセット読み込み');};
+  await load('2026-11-07');const loadDialog=page.getByRole('dialog',{name:'プリセット読み込み'});await expect(loadDialog.getByRole('button',{name:'夜勤を読み込む'})).toContainText('夜勤2件');
+  await expect(loadDialog.getByRole('button',{name:/名前を変更|を削除/})).toHaveCount(0);
+  await page.getByRole('button',{name:'夜勤を読み込む'}).click();
   await expect(page.getByRole('status')).toHaveText('「夜勤」を読み込みました');await expect(page.locator('.time-row .entry-title')).toHaveText(['夜の作業','終了']);await expect(page.locator('.elapsed-content')).toHaveText('深夜作業（2時間30分）');
   await page.getByRole('button',{name:'23:00を修正'}).click();await page.getByLabel('時刻',{exact:true}).fill('22:00');await page.getByRole('button',{name:'決定',exact:true}).click();
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();await page.getByRole('button',{name:'夜勤を読み込む'}).click();
+  await presetMenu(page,'プリセット読み込み');await page.getByRole('button',{name:'夜勤を読み込む'}).click();
   await expect(page.getByRole('dialog')).toContainText('この日にはすでに予定があります');await page.getByRole('button',{name:'キャンセル',exact:true}).click();await expect(page.getByRole('button',{name:'夜勤を読み込む'})).toBeVisible();await page.getByRole('button',{name:'閉じる',exact:true}).click();await expect(page.locator('.entry-time')).toHaveText(['22:00','翌01:30']);
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();await page.getByRole('button',{name:'夜勤を読み込む'}).click();await page.getByRole('button',{name:'追加',exact:true}).click();
+  await presetMenu(page,'プリセット読み込み');await page.getByRole('button',{name:'夜勤を読み込む'}).click();await page.getByRole('button',{name:'追加',exact:true}).click();
   await expect(page.getByRole('status')).toHaveText('1件追加しました。1件は同じ時刻があるため飛ばしました');await expect(page.locator('.entry-time')).toHaveText(['22:00','23:00','翌01:30']);
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();await page.getByRole('button',{name:'夜勤を読み込む'}).click();await page.getByRole('button',{name:'上書き',exact:true}).click();
+  await presetMenu(page,'プリセット読み込み');await page.getByRole('button',{name:'夜勤を読み込む'}).click();await page.getByRole('button',{name:'上書き',exact:true}).click();
   await expect(page.locator('.entry-time')).toHaveText(['23:00','翌01:30']);const day7=(await stored(page)).days['2026-11-07'];expect(day7.title).toBe('');expect(new Set(day7.entries.map(e=>e.id)).size).toBe(2);
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット作成',exact:true}).click();await page.getByLabel('名前',{exact:true}).fill('休日');await page.getByRole('button',{name:'保存',exact:true}).click();
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();
-  await page.getByRole('button',{name:'休日の名前を変更'}).click();await page.getByLabel('名前',{exact:true}).fill('夜勤');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('alert')).toContainText('同じ名前');
-  await page.getByLabel('名前',{exact:true}).fill('週末');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('button',{name:'週末を読み込む'})).toBeVisible();
-  await page.getByRole('button',{name:'夜勤を削除'}).click();await expect(page.getByRole('dialog',{name:'プリセットを削除'})).toContainText('「夜勤」を削除しますか？');await page.getByRole('button',{name:'削除',exact:true}).click();await expect(page.getByRole('button',{name:'夜勤を読み込む'})).toHaveCount(0);
-  for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);const box=await page.getByRole('dialog').locator('section').boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(width);}
-  await page.reload();saved=await stored(page);expect(saved.presets!.map(p=>p.name)).toEqual(['週末']);await day(page,'2026-11-08');await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット読み込み',exact:true}).click();await expect(page.getByRole('button',{name:'週末を読み込む'})).toBeVisible();
+  for(const width of [320,390,412]){await page.setViewportSize({width,height:740});await presetMenu(page,'プリセット読み込み');expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);const box=await page.getByRole('dialog').locator('section').boundingBox();expect(box!.x+box!.width).toBeLessThanOrEqual(width);await page.getByRole('button',{name:'閉じる',exact:true}).click();}
+  await page.reload();saved=await stored(page);expect(saved.presets!.map(p=>p.name)).toEqual(['夜勤']);await day(page,'2026-11-08');await presetMenu(page,'プリセット読み込み');await expect(page.getByRole('button',{name:'夜勤を読み込む'})).toBeVisible();
 });
-test('毎秒の更新をせず、日付の変わり目で今日の色付けを移し、今日の日別画面では分の切り替わりで▶を進める。「今月」は今月以外のときだけ',async({page})=>{
+// 2件のプリセットを持つデータ（夜勤：23:00 夜の作業 →(深夜作業)→ 翌01:30 終了／休日：09:00 起床 のみ）。
+const presetData=()=>{const data=fixture();data.presets=[{id:'p1',name:'夜勤',entries:[{time:'23:00',nextDay:false,freeTitle:'夜の',titleId:'title-2',elapsedTitle:'深夜作業'},{time:'01:30',nextDay:true,freeTitle:'終了',titleId:null,elapsedTitle:''}]},{id:'p2',name:'休日',entries:[{time:'09:00',nextDay:false,freeTitle:'',titleId:'title-0',elapsedTitle:''}]}];return data;};
+test('プリセット管理（一覧）は日別画面以外のメニューと「プリセットの編集」から開き、名前の変更・削除ができ、0件なら「プリセットがありません」',async({page})=>{
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'プリセット管理',exact:true}).click();
+  await expect(page.locator('h1')).toHaveText('プリセット管理');await expect(page.locator('.manager')).toContainText('プリセットがありません');await expect(page.getByRole('button',{name:/追加/})).toHaveCount(0);
+  await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect(page.getByRole('region',{name:'月間カレンダー'})).toBeVisible();
+  const data=presetData();await stored(page,data);await page.reload();
+  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await manage(page,'プリセット管理');await expect(page.locator('h1')).toHaveText('プリセット管理');
+  await expect(page.locator('.preset-manage-row .option-row')).toHaveText(['夜勤','休日']);
+  for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
+  await page.getByRole('button',{name:'休日の名前を変更'}).click();await page.getByLabel('名前',{exact:true}).fill('夜勤');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('alert')).toContainText('同じ名前');
+  await page.getByLabel('名前',{exact:true}).fill('週末');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.locator('dialog[open]')).toHaveCount(0);await expect(page.locator('.preset-manage-row .option-row')).toHaveText(['夜勤','週末']);
+  await page.getByRole('button',{name:'夜勤を削除'}).click();await expect(page.getByRole('dialog',{name:'プリセットを削除'})).toContainText('「夜勤」を削除しますか？');await page.getByRole('button',{name:'キャンセル',exact:true}).click();await expect(page.locator('.preset-manage-row')).toHaveCount(2);
+  await page.getByRole('button',{name:'夜勤を削除'}).click();await page.getByRole('dialog').getByRole('button',{name:'削除',exact:true}).click();await expect(page.locator('.preset-manage-row .option-row')).toHaveText(['週末']);
+  expect((await stored(page)).presets!.map(p=>[p.id,p.name])).toEqual([['p2','週末']]);
+  await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect(page.locator('h1')).toHaveText('予定一覧');
+  await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page);await presetMenu(page,'プリセットの編集');await expect(page.locator('h1')).toHaveText('プリセット管理');await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect(page.locator('h1')).toHaveText('11月6日');
+});
+test('プリセット編集画面は日別画面と同じ部品で時刻・タイトル・経過時間を編集してすぐ保存し、最後の時刻は削除できず、読み込み済みの日は変わらない',async({page})=>{
+  const data=presetData();data.days['2026-11-07']={title:'',memo:'',entries:[{id:'loaded',time:'09:00',nextDay:false,freeTitle:'',titleId:'title-0',elapsedTitle:''}]};await stored(page,data);await page.reload();
+  await manage(page,'プリセット管理');await page.getByRole('button',{name:'夜勤を編集'}).click();
+  await expect(page.locator('h1')).toHaveText('夜勤');await expect(page.locator('.entry-time')).toHaveText(['23:00','翌01:30']);await expect(page.locator('.time-row .entry-title')).toHaveText(['夜の作業','終了']);await expect(page.locator('.elapsed-content')).toHaveText('深夜作業（2時間30分）');
+  await expect(page.getByLabel('日付タイトル')).toHaveCount(0);await expect(page.getByLabel('メモ',{exact:true})).toHaveCount(0);await expect(page.getByLabel('現在の予定')).toHaveCount(0);await expect(page.getByRole('group',{name:'画像'})).toHaveCount(0);
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['名前の変更','このプリセットを削除']);expect(await page.getByRole('button',{name:'このプリセットを削除'}).evaluate(el=>getComputedStyle(el).color)).toBe('rgb(239, 123, 114)');await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  const preset=async()=>(await stored(page)).presets!.find(p=>p.id==='p1')!;
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await expect(page.getByRole('dialog',{name:'新規時刻入力'})).toBeVisible();await expect(page.getByRole('button',{name:'画像追加'})).toHaveCount(0);
+  await page.getByLabel('時刻',{exact:true}).fill('23:00');await page.getByLabel('自由入力タイトル').fill('重複');await page.getByRole('button',{name:'決定',exact:true}).click();await expect(page.getByRole('alert')).toContainText('同じ時刻');
+  await page.getByLabel('時刻',{exact:true}).fill('00:30');await page.getByRole('checkbox',{name:'翌日'}).check();await page.getByLabel('自由入力タイトル').fill('休憩');await page.getByRole('button',{name:'決定',exact:true}).click();await expect(page.locator('dialog[open]')).toHaveCount(0);
+  await expect(page.locator('.entry-time')).toHaveText(['23:00','翌00:30','翌01:30']);await expect(page.locator('.elapsed-content')).toHaveText(['深夜作業（1時間30分）','（1時間）']);
+  expect((await preset()).entries.map(e=>[e.time,e.nextDay,e.freeTitle,e.elapsedTitle])).toEqual([['23:00',false,'夜の','深夜作業'],['01:30',true,'終了',''],['00:30',true,'休憩','']]);
+  await page.locator('.elapsed-content').nth(1).click();await page.getByLabel('経過時間タイトル').fill('移動');await page.getByLabel('経過時間タイトル').press('Enter');await expect(page.locator('.elapsed-content').nth(1)).toHaveText('移動（1時間）');
+  await expect.poll(async()=>(await preset()).entries.find(e=>e.time==='00:30')!.elapsedTitle).toBe('移動');
+  await page.getByRole('button',{name:'翌01:30を修正'}).click();await page.getByLabel('時刻',{exact:true}).fill('02:00');await page.getByRole('button',{name:'決定',exact:true}).click();await expect(page.locator('.entry-time')).toHaveText(['23:00','翌00:30','翌02:00']);
+  await page.getByRole('button',{name:'翌00:30を修正'}).click();await page.getByRole('button',{name:'削除',exact:true}).click();await expect(page.getByRole('dialog')).toContainText('経過時間タイトル「移動」も削除されます');await page.getByRole('dialog').getByRole('button',{name:'削除',exact:true}).click();
+  await expect(page.locator('.entry-time')).toHaveText(['23:00','翌02:00']);await expect(page.locator('.elapsed-content')).toHaveText('深夜作業（3時間）');
+  await page.getByRole('button',{name:'23:00を修正'}).click();await page.getByRole('button',{name:'削除',exact:true}).click();await page.getByRole('dialog').getByRole('button',{name:'削除',exact:true}).click();await expect(page.locator('.entry-time')).toHaveText(['翌02:00']);
+  await page.getByRole('button',{name:'翌02:00を修正'}).click();await page.getByRole('button',{name:'削除',exact:true}).click();await expect(page.getByRole('dialog').getByRole('alert')).toHaveText('最後の時刻は削除できません。プリセットごと削除してください。');await expect(page.getByRole('dialog',{name:'時刻の修正'})).toBeVisible();
+  await page.getByRole('button',{name:'キャンセル',exact:true}).click();expect((await preset()).entries.map(e=>e.time)).toEqual(['02:00']);
+  await page.evaluate(()=>{const original=IDBObjectStore.prototype.put;let fail=true;IDBObjectStore.prototype.put=function(value,key){if(fail&&key==='data'){fail=false;throw new DOMException('Full','QuotaExceededError');}return original.call(this,value,key);};});
+  await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await page.getByLabel('時刻',{exact:true}).fill('22:00');await page.getByLabel('自由入力タイトル').fill('失敗');await page.getByRole('button',{name:'決定',exact:true}).click();await expect(page.getByRole('dialog').getByRole('alert')).toContainText('容量');await expect(page.getByRole('dialog',{name:'新規時刻入力'})).toBeVisible();await page.getByRole('button',{name:'キャンセル',exact:true}).click();
+  await expect(page.locator('.entry-time')).toHaveText(['翌02:00']);expect((await preset()).entries.map(e=>e.time)).toEqual(['02:00']);
+  for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'名前の変更',exact:true}).click();await page.getByLabel('名前',{exact:true}).fill('夜勤B');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.locator('h1')).toHaveText('夜勤B');
+  await page.getByRole('button',{name:'プリセット管理に戻る'}).click();await expect(page.locator('h1')).toHaveText('プリセット管理');await expect(page.locator('.preset-manage-row .option-row')).toHaveText(['夜勤B','休日']);
+  await page.getByRole('button',{name:'休日を編集'}).click();await expect(page.locator('h1')).toHaveText('休日');await page.getByRole('button',{name:'メニュー',exact:true}).click();await page.getByRole('button',{name:'このプリセットを削除',exact:true}).click();
+  await expect(page.getByRole('dialog',{name:'プリセットを削除'})).toContainText('「休日」を削除しますか？');await page.getByRole('dialog').getByRole('button',{name:'削除',exact:true}).click();
+  await expect(page.locator('h1')).toHaveText('プリセット管理');await expect(page.locator('.preset-manage-row .option-row')).toHaveText(['夜勤B']);
+  const after=await stored(page);expect(after.days).toEqual(data.days);expect(after.presets!.map(p=>p.name)).toEqual(['夜勤B']);
+  await page.reload();await manage(page,'プリセット管理');await page.getByRole('button',{name:'夜勤Bを編集'}).click();await expect(page.locator('.entry-time')).toHaveText(['翌02:00']);
+});test('毎秒の更新をせず、日付の変わり目で今日の色付けを移し、今日の日別画面では分の切り替わりで▶を進める。「今月」は今月以外のときだけ',async({page})=>{
   await page.addInitScript(()=>{(window as any).__intervals=0;const original=window.setInterval;window.setInterval=((...args:any[])=>{(window as any).__intervals++;return (original as any)(...args);}) as any;});
   await page.reload();await expect(page.getByRole('region',{name:'月間カレンダー'})).toBeVisible();await page.clock.runFor(5000);expect(await page.evaluate(()=>(window as any).__intervals)).toBe(0);
   await expect(page.getByRole('button',{name:'今月',exact:true})).toHaveCount(0);await swipe(page,-120);await expect(page.getByRole('button',{name:'今月',exact:true})).toBeVisible();await swipe(page,120);await expect(page.getByRole('button',{name:'今月',exact:true})).toHaveCount(0);
