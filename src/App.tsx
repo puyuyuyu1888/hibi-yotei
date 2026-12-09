@@ -392,7 +392,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
     // 1日ずつ戻らず元の画面へ。カレンダーから来たときは最後に表示していた日の月を表示する。
     if (view === 'calendar') { const last = parseDate(selected); setSlide(''); setMonth({ year: last.getFullYear(), month: last.getMonth() }); }
     setSelected(null); setEditor(null); setDaySlide('');
-  } else setView('calendar'); };
+  } else { setSlide(''); setMonth({ year: now.getFullYear(), month: now.getMonth() }); setView('calendar'); } };
   const importData = async (replacement: Data) => {
     await saver.prepareImport(); const restored = await replaceData(db.current!, replacement); saver.acceptSaved(restored);
     setData(restored); setStorageError(''); setSelected(null); setEditor(null); setManager(null); setPresetView(null); setPresetEditor(null);
@@ -460,12 +460,29 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
     setSlide(delta > 0 ? 'next' : 'prev');
     setMonth(old => { const d = new Date(old.year, old.month + delta, 1); return { year: d.getFullYear(), month: d.getMonth() }; });
   };
+  const isThisMonth = month.year === now.getFullYear() && month.month === now.getMonth();
+  // 右スワイプ・← キー：今月なら予定一覧を開き（画面が右へ流れる）、それ以外の月なら1か月前へ。
+  const listSlide = useRef(false);
+  const openList = () => { listPosition.current = null; listSlide.current = true; setView('ten-days'); };
+  const swipeBack = () => { if (isThisMonth) openList(); else shiftMonth(-1); };
+  const swipeBackRef = useRef(swipeBack); swipeBackRef.current = swipeBack;
+  const shellRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const el = shellRef.current; if (!el || view !== 'ten-days' || !listSlide.current) return;
+    listSlide.current = false;
+    el.classList.remove('slide-prev'); void el.offsetWidth; el.classList.add('slide-prev');
+    const done = () => el.classList.remove('slide-prev');
+    // 動きを減らす設定などでアニメーションがないときは、すぐに外す。
+    if (getComputedStyle(el).animationName === 'none') { done(); return; }
+    el.addEventListener('animationend', done, { once: true });
+    return () => el.removeEventListener('animationend', done);
+  }, [view]);
   useEffect(() => {
     if (!data || !calendarScreen || menu) return;
     const keydown = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || document.querySelector('dialog[open]')) return;
       if ((e.target as Element | null)?.closest?.('input,textarea,select,[contenteditable]')) return;
-      if (e.key === 'ArrowLeft') { e.preventDefault(); shiftMonth(-1); }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); swipeBackRef.current(); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); shiftMonth(1); }
     };
     window.addEventListener('keydown', keydown);
@@ -481,7 +498,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
       const start = swipe.current; swipe.current = null;
       if (!start || start.id !== e.pointerId) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y;
-      if (Math.abs(dx) >= 50 && Math.abs(dx) >= 1.5 * Math.abs(dy)) { swipedAt.current = e.timeStamp; shiftMonth(dx < 0 ? 1 : -1); }
+      if (Math.abs(dx) >= 50 && Math.abs(dx) >= 1.5 * Math.abs(dy)) { swipedAt.current = e.timeStamp; if (dx < 0) shiftMonth(1); else swipeBack(); }
     },
     onPointerCancel: () => { swipe.current = null; },
     // スワイプ直後のクリックでは日付を開かない。
@@ -499,10 +516,17 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   const daySwipe = useRef<{ id: number; x: number; y: number } | null>(null), daySwipedAt = useRef(-Infinity), dayRef = useRef<HTMLElement>(null);
   const dayScreen = !!selected && !manager && !presetView;
   const typing = () => !!(document.activeElement as Element | null)?.closest?.('input,textarea,select,[contenteditable]');
-  const canMoveDay = () => dayScreen && !editor && !menu && !clearing && !presetDialog && !document.querySelector('dialog[open]') && !typing();
+  // キーボードが実際に出ているか（見えている高さが画面より大きく減っているか）。フォーカスが残っていてもキーボードを閉じていれば入力中としない。
+  const keyboardOpen = () => { const vv = window.visualViewport; return typing() && !!vv && window.innerHeight - vv.height * vv.scale > 120; };
+  const dialogsClosed = () => dayScreen && !editor && !menu && !clearing && !presetDialog && !document.querySelector('dialog[open]');
+  // スワイプはキーボード表示中だけ無効。← → キーは入力欄にフォーカスがあるときは無効（今までどおり）。
+  const canSwipeDay = () => dialogsClosed() && !keyboardOpen();
+  const canMoveDay = () => dialogsClosed() && !typing();
   const moveDay = (delta: number) => {
     if (!selected) return;
-    flush(); // 入力途中のメモ・日付タイトル・経過時間タイトルを保存してから移る
+    // 入力欄にフォーカスが残っていれば外し（入力途中の内容を確定させ）、メモ・日付タイトル・経過時間タイトルを保存してから移る。
+    if (typing()) (document.activeElement as HTMLElement).blur();
+    flush();
     const next = parseDate(selected); next.setDate(next.getDate() + delta);
     setDaySlide(delta > 0 ? 'next' : 'prev'); setSelected(dateKey(next)); setEditor(null);
   };
@@ -523,11 +547,11 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
     onPointerDown: (e: ReactPointerEvent) => {
       const edge = 24; daySwipedAt.current = -Infinity;
       // 入力欄・メモ欄・日付タイトルの上や、画面の左右の端から始めた操作は扱わない。
-      daySwipe.current = !e.isPrimary || e.button !== 0 || e.clientX < edge || e.clientX > window.innerWidth - edge || (e.target as Element).closest('input,textarea,select,[contenteditable]') || !canMoveDay() ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
+      daySwipe.current = !e.isPrimary || e.button !== 0 || e.clientX < edge || e.clientX > window.innerWidth - edge || (e.target as Element).closest('input,textarea,select,[contenteditable]') || !canSwipeDay() ? null : { id: e.pointerId, x: e.clientX, y: e.clientY };
     },
     onPointerUp: (e: ReactPointerEvent) => {
       const start = daySwipe.current; daySwipe.current = null;
-      if (!start || start.id !== e.pointerId || !canMoveDay()) return;
+      if (!start || start.id !== e.pointerId || !canSwipeDay()) return;
       const dx = e.clientX - start.x, dy = e.clientY - start.y;
       if (Math.abs(dx) >= 50 && Math.abs(dx) >= 1.5 * Math.abs(dy)) { daySwipedAt.current = e.timeStamp; moveDay(dx < 0 ? 1 : -1); }
     },
@@ -544,7 +568,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   const today = dateKey(now), selectedDate = selected ? parseDate(selected) : null;
   const active = selected ? currentTimelineRow(selected, day.entries, now) : undefined;
   const headerTitle = manager ? manager === 'data' ? 'データ管理' : manager === 'presets' ? presetView ? presetName : 'プリセット管理' : '予定タイトル一覧' : selectedDate ? `${selectedDate.getMonth() + 1}月${selectedDate.getDate()}日` : view === 'ten-days' ? '予定一覧' : 'スケジュール';
-  return <main className={`app-shell${calendarScreen ? ' no-header' : ''}`}>
+  return <main ref={shellRef} className={`app-shell${calendarScreen ? ' no-header' : ''}${dayScreen ? ' day-screen' : ''}`}>
     {!calendarScreen && <header className="app-header">
       {(selected || manager || view === 'ten-days') ? <button className="icon-button back-button" aria-label={presetView ? 'プリセット管理に戻る' : manager ? '管理画面を閉じる' : selected && view === 'ten-days' ? '予定一覧に戻る' : 'カレンダーに戻る'} disabled={busy} onClick={back}><Icon name="back" /></button> : <span className="brand-mark" aria-hidden="true">日</span>}
       <div className="header-title"><h1>{headerTitle}</h1>{selectedDate && !manager && <span className={`date-weekday weekday-${(selectedDate.getDay() + 6) % 7}`}>{['日', '月', '火', '水', '木', '金', '土'][selectedDate.getDay()]}曜日{selected === today ? ' ・ 今日' : ''}</span>}</div>
@@ -560,7 +584,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
         setPresetView({ ...view, entries }); textUpdate(setPresetEntries(saver.data!, view.id, entries));
       }} /></div>
     </section> : <PresetManager data={data} onAction={setPresetAction} onOpen={preset => { flush(); setPresetView({ id: preset.id, entries: presetViewEntries(preset) }); }} /> : manager ? <Manager data={data} update={update} /> : !selected && view === 'ten-days' ? <TenDayList data={data} today={now} position={listPosition} onSelect={selectDate} /> : !selected ? <section className="calendar" aria-label="月間カレンダー">
-      <div className="month-navigation"><div><span className="year-label">{month.year}</span><h2>{month.month + 1}<span>月</span></h2></div><div className="month-controls"><button className="today-button" onClick={() => { listPosition.current = null; setView('ten-days'); }}>予定一覧</button>{(month.year !== now.getFullYear() || month.month !== now.getMonth()) && <button className="today-button" onClick={() => { setSlide(''); setMonth({ year: now.getFullYear(), month: now.getMonth() }); }}>今月</button>}<button className="icon-button" aria-label="メニュー" disabled={busy} onClick={openMenu}><Icon name="menu" /></button></div></div>
+      <div className="month-navigation"><div><span className="year-label">{month.year}</span><h2>{month.month + 1}<span>月</span></h2></div><div className="month-controls"><button className="today-button" onClick={() => shiftMonth(-1)}>前月</button>{!isThisMonth && <button className="today-button" onClick={() => { setSlide(''); setMonth({ year: now.getFullYear(), month: now.getMonth() }); }}>今月</button>}<button className="icon-button" aria-label="メニュー" disabled={busy} onClick={openMenu}><Icon name="menu" /></button></div></div>
       <div className="calendar-swipe" {...swipeHandlers}><div className="weekday-grid">{weekdays.map((w, i) => <span key={w} className={`weekday-${i}`}>{w}</span>)}</div><div ref={gridRef} className="calendar-grid">{calendarDays(month.year, month.month).map((date, index) => { const key = dateKey(date), has = !!data.days[key]?.entries.length || !!data.days[key]?.title.trim(); return <button key={index} className={`calendar-day weekday-${(date.getDay() + 6) % 7} ${date.getMonth() !== month.month ? 'outside-month' : ''} ${key === today ? 'is-today' : ''}`} aria-label={`${key}${key === today ? ' 今日' : ''}${has ? ' 予定あり' : ''}`} onClick={() => selectDate(key)}><span className="day-number">{date.getDate()}</span><span className={`event-dot ${has ? 'visible' : ''}`} aria-hidden="true" /></button>; })}</div></div>
       <FeatureMemo initial={data.featureMemo ?? ''} onDraft={featureMemo => textUpdate({ ...saver.data!, featureMemo })} onFlush={flush} />
     </section> : <section className="day-detail day-swipe" aria-label="日別予定" ref={dayRef} {...daySwipeHandlers}>

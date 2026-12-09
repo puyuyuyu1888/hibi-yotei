@@ -1,6 +1,6 @@
 import { test, expect, type Page } from '@playwright/test';
 import { dateKey, parseDate } from '../src/model';
-import { fixture, open, stored, swipe, today } from './touch';
+import { fixture, open, openList, stored, swipe, today } from './touch';
 
 async function anchor(page: Page) {
   return page.locator('.date-scroll').evaluate(el => {
@@ -22,9 +22,9 @@ test('今日が初期位置・既存の固定列と省略表示・日付タイ�
   await stored(page, data); await page.reload();
   await expect(page.getByRole('button', { name: /^2026-11-06/ })).toHaveAccessibleName(/予定あり/);
   await expect(page.locator('.weekday-grid')).toHaveText('月火水木金土日');
-  await swipe(page, 120); await expect(page.locator('.month-navigation h2')).toContainText('10');
+  await page.getByRole('button', { name: '前月', exact: true }).click(); await expect(page.locator('.month-navigation h2')).toContainText('10');
   await page.getByRole('button', { name: '今月' }).click();
-  await page.getByRole('button', { name: '予定一覧', exact: true }).click();
+  await openList(page);
   expect((await anchor(page)).date).toBe(today); expect((await anchor(page)).offset).toBe(0);
   await expect(page.locator('h1')).toHaveText('予定一覧');
   await expect(page.locator('.ten-day-list')).not.toContainText(/23:00|夜の|深夜作業|2時間30分|日本語/);
@@ -58,7 +58,7 @@ test('今日が初期位置・既存の固定列と省略表示・日付タイ�
   await expect(page.locator(`[data-date="${key}"] .ten-day-title`)).toHaveText('過去の日付');
   const after = await stored(page); expect(after.days[today]).toEqual({ ...data.days[today], title: '変更後' }); expect(after.titles).toEqual(data.titles);
   await page.getByRole('button', { name: 'カレンダーに戻る' }).click();
-  await page.getByRole('button', { name: '予定一覧', exact: true }).click(); expect((await anchor(page)).date).toBe(today);
+  await openList(page); expect((await anchor(page)).date).toBe(today);
 });
 
 test('双方向の連続読み込みで行内位置を保ち、長期間でもDOM・保存データを増やさない', async ({ page }) => {
@@ -66,7 +66,7 @@ test('双方向の連続読み込みで行内位置を保ち、長期間でもDO
   data.days['2018-02-12'] = { title: '過去の予定', entries: [], memo: '非表示の過去メモ' };
   data.days['2035-08-02'] = { title: '未来の予定', entries: [], memo: '' };
   await stored(page, data); await page.reload();
-  await page.getByRole('button', { name: '予定一覧', exact: true }).click();
+  await openList(page);
   // Storage must not be read or written as part of scrolling.
   await page.evaluate(() => { IDBObjectStore.prototype.get = () => { throw new Error('スクロール中の読み直し'); }; IDBObjectStore.prototype.put = () => { throw new Error('スクロール中の保存'); }; });
   const errors: string[] = []; page.on('pageerror', error => errors.push(error.message));
@@ -86,7 +86,7 @@ test('双方向の連続読み込みで行内位置を保ち、長期間でもDO
 test('年越し・うるう日・日付変更でスクロール位置を勝手に戻さない', async ({ page }) => {
   await open(page); await page.clock.setSystemTime(new Date('2024-01-01T10:00:00+09:00'));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await page.getByRole('button', { name: '予定一覧', exact: true }).click(); expect((await anchor(page)).date).toBe('2024-01-01');
+  await openList(page); expect((await anchor(page)).date).toBe('2024-01-01');
   await move(page, -2); await expect(page.locator('[data-date="2023-12-31"] .ten-day-date')).toHaveText('12月31日（日）');
   await expect(page.locator('[data-date="2024-01-01"] .ten-day-date')).toHaveText('1月1日（月）');
   await expect(page.locator('.ten-day-row.is-today')).toHaveCount(1); await expect(page.locator('.ten-day-row.is-today')).toHaveAttribute('data-date', '2024-01-01');
@@ -95,12 +95,12 @@ test('年越し・うるう日・日付変更でスクロール位置を勝手�
   const before = await anchor(page); await page.clock.setSystemTime(new Date('2024-01-02T00:00:01+09:00'));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); expect((await anchor(page)).date).toBe(before.date);
   await expect(page.locator('.ten-day-row.is-today')).toHaveAttribute('data-date', '2024-01-02'); await expect(page.locator('.ten-day-row.is-today')).toHaveCount(1);
-  await page.getByRole('button', { name: 'カレンダーに戻る' }).click(); await page.getByRole('button', { name: '予定一覧', exact: true }).click();
+  await page.getByRole('button', { name: 'カレンダーに戻る' }).click(); await openList(page);
   expect((await anchor(page)).date).toBe('2024-01-02');
 });
 
 test('スマートフォンのタッチスクロールで過去・未来へ移動する', async ({ page }) => {
-  await open(page); await page.getByRole('button', { name: '予定一覧', exact: true }).click();
+  await open(page); await openList(page);
   const session = await page.context().newCDPSession(page);
   const swipe = async (from: number, to: number) => {
     await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 160, y: from }] });
@@ -110,7 +110,7 @@ test('スマートフォンのタッチスクロールで過去・未来へ移�
   await swipe(650, 200); await expect.poll(async () => (await anchor(page)).date > today).toBe(true);
   // Stop momentum and return near today before swiping in the other direction.
   await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 160, y: 350 }] }); await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.getByRole('button', { name: 'カレンダーに戻る' }).click(); await page.getByRole('button', { name: '予定一覧', exact: true }).click();
+  await page.getByRole('button', { name: 'カレンダーに戻る' }).click(); await openList(page);
   await swipe(200, 650); await expect.poll(async () => (await anchor(page)).date < today).toBe(true);
   await session.detach();
 });

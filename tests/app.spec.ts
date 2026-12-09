@@ -1,5 +1,5 @@
 import { test,expect,type Page } from '@playwright/test';
-import { add,day,drag,exported,fixture,manage,open,stored,swipe,today } from './touch';
+import { add,day,drag,exported,fixture,manage,open,openList,stored,swipe,today } from './touch';
 test.beforeEach(async({page})=>open(page));
 test('2行の時刻入力と自由入力＋選択、自動整列、交互の経過時間行、320/390px表示',async({page})=>{
   await day(page);await add(page,'10:00','作業開始');await add(page,'08:00','起床');
@@ -79,7 +79,7 @@ test('小さな可視領域でもカード内をスクロールして決定・�
 
 test('AI確認用コピーは日別画面のメニューだけに表示し、既存の画面配置を変えない',async({page})=>{
   await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);await expect(page.getByRole('button',{name:'予定タイトル一覧',exact:true})).toBeVisible();await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await openList(page);await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:/11月6日/}).click();await expect(page.locator('.day-meta button')).toHaveCount(1);await expect(page.locator('.day-meta button')).toHaveAccessibleName('時刻を追加');await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toBeVisible();await page.getByRole('button',{name:'予定タイトル一覧',exact:true}).click();
   await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'AI確認用コピー',exact:true})).toHaveCount(0);
 });
@@ -182,7 +182,7 @@ const menuOrder=['予定タイトル一覧','プリセット管理','データ�
 const menuItems=(page:Page)=>page.locator('.menu-items button').allTextContents();
 test('全削除は日別画面のメニューだけに赤字で表示し、時刻がない日は「削除する予定がありません」と表示する',async({page})=>{
   await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['予定タイトル一覧','プリセット管理','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'この日の予定を全削除'})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await openList(page);await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'この日の予定を全削除'})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:/11月7日/}).click();await page.getByLabel('日付タイトル').fill('タイトルだけ');await page.getByLabel('メモ').fill('メモだけ');await page.getByRole('button',{name:'メニュー',exact:true}).click();
   expect(await menuItems(page)).toEqual(menuOrder);
   const button=page.getByRole('button',{name:'この日の予定を全削除',exact:true});expect(await button.evaluate(el=>getComputedStyle(el).color)).toBe('rgb(239, 123, 114)');
@@ -215,7 +215,7 @@ test('全削除は確認画面で件数を示し、キャンセルでは消さ�
 
 test('全削除の確認画面は年が違う日に年を付け、経過時間タイトル0件は表示せず、320/390/412pxで崩れない',async({page})=>{
   const data=fixture();data.days['2025-11-06']={title:'',memo:'',entries:[{id:'old',time:'08:00',nextDay:false,freeTitle:'去年の予定',titleId:null,elapsedTitle:''}]};await stored(page,data);await page.reload();
-  for(let i=0;i<12;i++)await swipe(page,120);await expect(page.locator('.month-navigation')).toContainText('2025');
+  for(let i=0;i<12;i++)await page.getByRole('button',{name:'前月',exact:true}).click(); await expect(page.locator('.month-navigation')).toContainText('2025');
   await day(page,'2025-11-06');
   for(const width of [320,390,412]){
     await page.setViewportSize({width,height:740});
@@ -233,9 +233,9 @@ test('全削除の確認画面は年が違う日に年を付け、経過時間�
 
 const monthIs=async(page:Page,year:number,month:number)=>{await expect(page.locator('.year-label')).toHaveText(String(year));await expect(page.locator('.month-navigation h2')).toHaveText(`${month}月`);};
 test('カレンダー画面だけヘッダーを表示せず、メニューボタンは「今月」の右にあり、320/390/412pxで崩れない',async({page})=>{
-  await expect(page.locator('.app-header')).toHaveCount(0);await expect(page.locator('h1')).toHaveCount(0);await expect(page.getByRole('button',{name:'前月'})).toHaveCount(0);await expect(page.getByRole('button',{name:'翌月'})).toHaveCount(0);
+  await expect(page.locator('.app-header')).toHaveCount(0);await expect(page.locator('h1')).toHaveCount(0);await expect(page.getByRole('button',{name:'前月',exact:true})).toBeVisible();await expect(page.getByRole('button',{name:'翌月'})).toHaveCount(0);await expect(page.getByRole('button',{name:'予定一覧',exact:true})).toHaveCount(0);
   const controls=page.locator('.month-controls button'),labels=()=>controls.evaluateAll(list=>list.map(b=>b.getAttribute('aria-label')??b.textContent));
-  expect(await labels()).toEqual(['予定一覧','メニュー']);await swipe(page,-120);await monthIs(page,2026,12);expect(await labels()).toEqual(['予定一覧','今月','メニュー']);
+  expect(await labels()).toEqual(['前月','メニュー']);await swipe(page,-120);await monthIs(page,2026,12);expect(await labels()).toEqual(['前月','今月','メニュー']);
   for(const width of [320,390,412]){
     await page.setViewportSize({width,height:740});
     const layout=await page.evaluate(()=>{const r=(s:string)=>document.querySelector(s)!.getBoundingClientRect(),label=r('.month-navigation>div:first-child'),today=[...document.querySelectorAll('.month-controls button')].map(b=>b.getBoundingClientRect()),menu=today[2];return{overlap:label.right>today[0].left,order:today[0].right<=today[1].left&&today[1].right<=menu.left,menu:[menu.width,menu.height],sameRow:Math.abs((today[1].top+today[1].height/2)-(menu.top+menu.height/2))<1,inside:menu.right<=innerWidth,scroll:document.documentElement.scrollWidth<=innerWidth};});
@@ -243,7 +243,7 @@ test('カレンダー画面だけヘッダーを表示せず、メニューボ�
   }
   await swipe(page,120);await monthIs(page,2026,11);
   await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('dialog',{name:'メニュー',exact:true})).toBeVisible();expect(await page.locator('.menu-items button').allTextContents()).toEqual(['予定タイトル一覧','プリセット管理','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
-  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await expect(page.locator('.app-header')).toHaveCount(1);await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.locator('.app-header')).toHaveCount(0);
+  await openList(page);await expect(page.locator('.app-header')).toHaveCount(1);await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.locator('.app-header')).toHaveCount(0);
   await day(page);await expect(page.locator('h1')).toHaveText('11月6日');await expect(page.locator('.app-header').getByRole('button',{name:'メニュー',exact:true})).toBeVisible();
   await manage(page,'予定タイトル一覧');await expect(page.locator('h1')).toHaveText('予定タイトル一覧');await page.getByRole('button',{name:'管理画面を閉じる'}).click();
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.locator('.app-header')).toHaveCount(0);
@@ -251,7 +251,7 @@ test('カレンダー画面だけヘッダーを表示せず、メニューボ�
 test('左右のスワイプで月を切り替え、縦・短い動き・画面端からでは切り替えず、スワイプ後は日付を開かない',async({page})=>{
   await monthIs(page,2026,11);
   await swipe(page,-120);await monthIs(page,2026,12);await expect(page.getByRole('region',{name:'日別予定'})).toHaveCount(0);
-  await swipe(page,120);await swipe(page,120);await monthIs(page,2026,10);
+  await swipe(page,120);await monthIs(page,2026,11);await page.getByRole('button',{name:'前月',exact:true}).click(); await monthIs(page,2026,10);
   await swipe(page,120);await swipe(page,120);await monthIs(page,2026,8);await page.getByRole('button',{name:'今月',exact:true}).click();await monthIs(page,2026,11);
   await swipe(page,0,-160);await swipe(page,60,120);await swipe(page,-40);await monthIs(page,2026,11);
   await swipe(page,120,0,12);await swipe(page,-120,0,300);await monthIs(page,2026,11);
@@ -260,7 +260,7 @@ test('左右のスワイプで月を切り替え、縦・短い動き・画面�
 });
 test('← →キーとマウスのドラッグでも月を切り替え、切り替え時は横にスライドする（動きを減らす設定では動かさない）',async({page})=>{
   await page.keyboard.press('ArrowRight');await monthIs(page,2026,12);await expect(page.locator('.calendar-grid')).toHaveClass(/slide-next/);
-  await page.keyboard.press('ArrowLeft');await page.keyboard.press('ArrowLeft');await monthIs(page,2026,10);await expect(page.locator('.calendar-grid')).toHaveClass(/slide-prev/);
+  await page.keyboard.press('ArrowLeft');await monthIs(page,2026,11);await page.getByRole('button',{name:'前月',exact:true}).click(); await monthIs(page,2026,10);await expect(page.locator('.calendar-grid')).toHaveClass(/slide-prev/);
   expect(await page.locator('.calendar-grid').evaluate(el=>getComputedStyle(el).animationName)).toBe('slide-prev');
   const box=(await page.locator('.calendar-grid').boundingBox())!,y=box.y+box.height/2;
   await page.mouse.move(box.x+box.width-40,y);await page.mouse.down();await page.mouse.move(box.x+box.width/2,y,{steps:5});await page.mouse.move(box.x+40,y,{steps:5});await page.mouse.up();
@@ -284,7 +284,7 @@ test('全体メモはカレンダーの下に保存済みの内容をそのま�
   await swipe(page,0,200);await monthIs(page,2026,11);await swipe(page,-120);await monthIs(page,2026,12);await page.getByRole('button',{name:'今月',exact:true}).click();await expect(page.getByRole('button',{name:'今月',exact:true})).toHaveCount(0);
   for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
   await page.setViewportSize({width:320,height:740});
-  await page.getByRole('button',{name:'予定一覧',exact:true}).click();const list=page.locator('.date-scroll');const top=await list.evaluate(el=>el.scrollTop);await list.hover();await page.mouse.wheel(0,400);await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(top);expect(await overscroll()).toEqual(['none','none']);
+  await openList(page);const list=page.locator('.date-scroll');const top=await list.evaluate(el=>el.scrollTop);await list.hover();await page.mouse.wheel(0,400);await expect.poll(()=>list.evaluate(el=>el.scrollTop)).toBeGreaterThan(top);expect(await overscroll()).toEqual(['none','none']);
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await day(page);const memo=page.getByLabel('メモ',{exact:true});await memo.fill('行\n'.repeat(80));await memo.hover();await page.mouse.wheel(0,300);await expect.poll(()=>memo.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
   await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('dialog',{name:'メニュー',exact:true})).toBeVisible();expect(await overscroll()).toEqual(['none','none']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.getByRole('textbox',{name:'全体メモ',exact:true})).toBeVisible();expect(await overscroll()).toEqual(['none','none']);
@@ -438,7 +438,7 @@ test('プリセット管理（一覧）は日別画面以外のメニューと�
   await expect(page.locator('h1')).toHaveText('プリセット管理');await expect(page.locator('.manager')).toContainText('プリセットがありません');await expect(page.getByRole('button',{name:/追加/})).toHaveCount(0);
   await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect(page.getByRole('region',{name:'月間カレンダー'})).toBeVisible();
   const data=presetData();await stored(page,data);await page.reload();
-  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await manage(page,'プリセット管理');await expect(page.locator('h1')).toHaveText('プリセット管理');
+  await openList(page);await manage(page,'プリセット管理');await expect(page.locator('h1')).toHaveText('プリセット管理');
   await expect(page.locator('.preset-manage-row .option-row')).toHaveText(['夜勤','休日']);
   for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);}
   await page.getByRole('button',{name:'休日の名前を変更'}).click();await page.getByLabel('名前',{exact:true}).fill('夜勤');await page.getByRole('button',{name:'保存',exact:true}).click();await expect(page.getByRole('alert')).toContainText('同じ名前');
@@ -515,7 +515,7 @@ test('長文の全体メモでは、カレンダーの上の縦スワイプで�
 test('日付・予定一覧・管理画面から戻るとカレンダーのスクロール位置を復元し、移った先は上から表示する',async({page})=>{
   await memoBox(page).fill(lines(60));await page.locator('.month-navigation h2').click();await page.evaluate(()=>scrollTo(0,300));await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
   await day(page,'2026-11-30');await expect(page.locator('h1')).toHaveText('11月30日');expect(await page.evaluate(()=>scrollY)).toBe(0);await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
-  await page.getByRole('button',{name:'予定一覧',exact:true}).click();await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  await openList(page);await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
   await page.getByRole('button',{name:'メニュー',exact:true}).dispatchEvent('click');await page.getByRole('button',{name:'閉じる',exact:true}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
   await page.getByRole('button',{name:'メニュー',exact:true}).dispatchEvent('click');await page.getByRole('button',{name:'予定タイトル一覧',exact:true}).click();expect(await page.evaluate(()=>scrollY)).toBe(0);await page.getByRole('button',{name:'管理画面を閉じる'}).click();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
 });
@@ -544,7 +544,9 @@ test('日別画面の横スワイプと← →キーで前日・翌日へ移り�
   await daySwipe(page,120,0,12);await daySwipe(page,-120,0,308);await expect(title).toHaveText('11月6日');
   const memoBox=(await page.getByLabel('メモ',{exact:true}).boundingBox())!;await daySwipe(page,-120,0,memoBox.x+memoBox.width/2,memoBox.y+20);await expect(title).toHaveText('11月6日');
   const titleBox=(await page.getByLabel('日付タイトル').boundingBox())!;await daySwipe(page,-120,0,titleBox.x+titleBox.width/2,titleBox.y+titleBox.height/2);await expect(title).toHaveText('11月6日');
-  await page.getByLabel('メモ',{exact:true}).focus();await daySwipe(page,-120);await page.keyboard.press('ArrowRight');await expect(title).toHaveText('11月6日');
+  // キーボード表示中（見えている高さが大きく減っている）はスワイプで移らず、入力欄にフォーカスがあるあいだは ← → キーでも移らない。
+  await page.getByLabel('メモ',{exact:true}).focus();await page.evaluate(()=>{Object.defineProperty(window.visualViewport!,'height',{configurable:true,get:()=>innerHeight-300});});
+  await daySwipe(page,-120);await page.keyboard.press('ArrowRight');await expect(title).toHaveText('11月6日');await page.evaluate(()=>{delete (window.visualViewport as any).height;});
   await page.getByLabel('メモ',{exact:true}).fill('移る前に保存するメモ');await page.locator('.day-detail').evaluate(()=>(document.activeElement as HTMLElement).blur());
   await daySwipe(page,-120);await expect(title).toHaveText('11月7日');expect((await stored(page)).days[today].memo).toBe('移る前に保存するメモ');
   await page.keyboard.press('ArrowLeft');await expect(title).toHaveText('11月6日');await page.keyboard.press('ArrowRight');await expect(title).toHaveText('11月7日');await page.keyboard.press('ArrowLeft');
@@ -559,11 +561,62 @@ test('日付を移ってから戻るボタンを押すと元の画面へ戻る�
   const data=fixture();data.presets=[{id:'p1',name:'夜勤',entries:[{time:'23:00',nextDay:false,freeTitle:'夜',titleId:null,elapsedTitle:''}]}];await stored(page,data);await page.reload();
   await day(page,'2026-11-29');for(let i=0;i<3;i++)await page.keyboard.press('ArrowRight');await expect(page.locator('h1')).toHaveText('12月2日');
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.locator('.year-label')).toHaveText('2026');await expect(page.locator('.month-navigation h2')).toHaveText('12月');
-  await page.getByRole('button',{name:'今月',exact:true}).click();await page.getByRole('button',{name:'予定一覧',exact:true}).click();
+  await page.getByRole('button',{name:'今月',exact:true}).click();await openList(page);
   const scroll=page.locator('.date-scroll');const before=await scroll.evaluate(el=>el.scrollTop);
   await page.locator(`[data-date="${today}"] button`).click();await expect(page.locator('h1')).toHaveText('11月6日');
   await daySwipe(page,-120);await daySwipe(page,-120);await expect(page.locator('h1')).toHaveText('11月8日');
   await page.getByRole('button',{name:'予定一覧に戻る'}).click();await expect(page.locator('h1')).toHaveText('予定一覧');await expect.poll(()=>scroll.evaluate(el=>el.scrollTop)).toBe(before);
   await page.getByRole('button',{name:'カレンダーに戻る'}).click();await manage(page,'プリセット管理');await page.getByRole('button',{name:'夜勤を編集'}).click();await expect(page.locator('h1')).toHaveText('夜勤');
   await daySwipe(page,-120);await daySwipe(page,120);await page.keyboard.press('ArrowRight');await expect(page.locator('h1')).toHaveText('夜勤');expect(await page.locator('.preset-detail').evaluate(el=>el.className)).not.toMatch(/slide/);
+});test('「前月」ボタンはどの月でも1か月前へ。右スワイプ・← キー・右方向ドラッグは今月なら予定一覧を開き（右へ流れる）、それ以外は前月。予定一覧の戻るで今月へ',async({page})=>{
+  const prev=page.getByRole('button',{name:'前月',exact:true}),listTitle=page.locator('h1');
+  await prev.click();await monthIs(page,2026,10);await expect(page.locator('.calendar-grid')).toHaveClass(/slide-prev/);await prev.click();await monthIs(page,2026,9);
+  await swipe(page,120);await monthIs(page,2026,8);await page.keyboard.press('ArrowLeft');await monthIs(page,2026,7);
+  await page.getByRole('button',{name:'今月',exact:true}).click();await monthIs(page,2026,11);
+  await swipe(page,-120);await swipe(page,-120);await monthIs(page,2027,1);await swipe(page,120);await monthIs(page,2026,12);await swipe(page,120);await monthIs(page,2026,11);
+  await expect(page.getByRole('region',{name:'予定一覧'})).toHaveCount(0);
+  await swipe(page,120);await expect(listTitle).toHaveText('予定一覧');await expect(page.locator('.app-shell')).toHaveClass(/slide-prev/);
+  expect(await page.locator('.date-scroll').evaluate(el=>el.querySelector('.ten-day-row.is-today')!.getBoundingClientRect().top-el.getBoundingClientRect().top)).toBeLessThan(2);
+  await page.getByRole('button',{name:'カレンダーに戻る'}).click();await monthIs(page,2026,11);await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.keyboard.press('ArrowLeft');await expect(listTitle).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();
+  const box=(await page.locator('.calendar-grid').boundingBox())!,y=box.y+box.height/2;
+  await page.mouse.move(box.x+40,y);await page.mouse.down();await page.mouse.move(box.x+box.width-40,y,{steps:8});await page.mouse.up();await expect(listTitle).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();
+  await prev.click();await page.mouse.move(box.x+40,y);await page.mouse.down();await page.mouse.move(box.x+box.width-40,y,{steps:8});await page.mouse.up();await monthIs(page,2026,9);await expect(page.locator('h1')).toHaveCount(0);
+  await page.keyboard.press('ArrowRight');await page.keyboard.press('ArrowRight');await monthIs(page,2026,11);
+  await swipe(page,120,0,12);await swipe(page,0,160);await swipe(page,40);await monthIs(page,2026,11);await expect(page.locator('h1')).toHaveCount(0);
+  await swipe(page,120);await expect(listTitle).toHaveText('予定一覧');await expect(page.getByRole('region',{name:'日別予定'})).toHaveCount(0);await page.getByRole('button',{name:'カレンダーに戻る'}).click();
+  for(const width of [320,390,412]){
+    await page.setViewportSize({width,height:740});await prev.click();
+    const layout=await page.evaluate(()=>{const label=document.querySelector('.month-navigation>div:first-child')!.getBoundingClientRect(),buttons=[...document.querySelectorAll('.month-controls button')].map(b=>b.getBoundingClientRect());return{overlap:label.right>buttons[0].left,inside:buttons.every(b=>b.right<=innerWidth),row:new Set(buttons.map(b=>Math.round(b.top+b.height/2))).size,scroll:document.documentElement.scrollWidth<=innerWidth};});
+    expect(layout).toEqual({overlap:false,inside:true,row:1,scroll:true});await page.getByRole('button',{name:'今月',exact:true}).click();
+  }
+  await page.emulateMedia({reducedMotion:'reduce'});await page.keyboard.press('ArrowLeft');await expect(listTitle).toHaveText('予定一覧');expect(await page.locator('.app-shell').evaluate(el=>getComputedStyle(el).animationName)).toBe('none');await expect(page.locator('.app-shell')).not.toHaveClass(/slide-prev/);
+});test('予定がない日も、メモ欄より下の空白で横スワイプして移れる。スワイプ範囲は画面の下端まで（320/390/412px）',async({page})=>{
+  await day(page,'2026-11-20');const title=page.locator('h1');await expect(page.locator('.time-row')).toHaveCount(0);
+  for(const width of [320,390,412]){
+    await page.setViewportSize({width,height:740});
+    const area=await page.locator('.day-swipe').evaluate(el=>{const r=el.getBoundingClientRect(),memo=document.querySelector('.day-memo')!.getBoundingClientRect();return{bottom:Math.round(r.bottom+scrollY),doc:document.documentElement.scrollHeight,inner:innerHeight,belowMemo:r.bottom-memo.bottom};});
+    expect(area.bottom).toBe(area.doc);expect(area.doc).toBeGreaterThanOrEqual(area.inner);expect(area.belowMemo).toBeGreaterThan(200);
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+    await daySwipe(page,-120,0,width/2,680);await expect(title).toHaveText('11月21日');
+    await daySwipe(page,120,0,width/2,680);await expect(title).toHaveText('11月20日');
+  }
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+});
+test('日付タイトルに入力したあと、キーボードを閉じてフォーカスが残っていても入力欄以外からスワイプで移れ、入力内容は保存される。キーボード表示中は移らない',async({page})=>{
+  await day(page,'2026-11-20');const title=page.locator('h1'),dayTitle=page.getByLabel('日付タイトル');
+  await dayTitle.fill('入力したタイトル');await expect(dayTitle).toBeFocused();
+  // キーボードが出ている状態（見えている高さが大きく減っている）では、入力欄以外から始めても移らない。
+  await page.evaluate(()=>{Object.defineProperty(window.visualViewport!,'height',{configurable:true,get:()=>innerHeight-300});});
+  await daySwipe(page,-120,0,160,680);await expect(title).toHaveText('11月20日');await expect(dayTitle).toBeFocused();
+  // ← → キーは、キーボードを閉じていてもフォーカスがあるあいだは今までどおり無効。
+  await page.evaluate(()=>{delete (window.visualViewport as any).height;});
+  await page.keyboard.press('ArrowRight');await expect(title).toHaveText('11月20日');
+  // キーボードを閉じた状態（フォーカスは残ったまま）：入力欄の上から始めた操作は除外し、それ以外からは移れる。
+  const box=(await dayTitle.boundingBox())!;await daySwipe(page,-120,0,box.x+box.width/2,box.y+box.height/2);await expect(title).toHaveText('11月20日');
+  await daySwipe(page,-120,0,160,680);await expect(title).toHaveText('11月21日');await expect(dayTitle).not.toBeFocused();
+  expect((await stored(page)).days['2026-11-20'].title).toBe('入力したタイトル');
+  await page.getByLabel('メモ',{exact:true}).fill('メモの途中');await expect(page.getByLabel('メモ',{exact:true})).toBeFocused();
+  await daySwipe(page,120,0,160,680);await expect(title).toHaveText('11月20日');await expect(dayTitle).toHaveValue('入力したタイトル');
+  expect((await stored(page)).days['2026-11-21'].memo).toBe('メモの途中');
 });

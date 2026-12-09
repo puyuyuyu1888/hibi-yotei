@@ -48,3 +48,5 @@
 /* 日別画面：横スワイプで日付を移動するため、縦のスクロールだけをブラウザーに任せる。 */
 .day-swipe{touch-action:pan-y}
 .app-shell{overflow-x:clip}
+/* 日別画面：スワイプを受け付ける範囲を、予定の有無にかかわらず画面の下端（下部の余白・safe-area を含む）まで広げる。見た目は同じ。 */
+.app-shell.day-screen{display:flex;flex-direction:column;padding-bottom:0}.app-shell.day-screen>.day-swipe{flex:1 0 auto;padding-bottom:calc(30px + env(safe-area-inset-bottom))}
