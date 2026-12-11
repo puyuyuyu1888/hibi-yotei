@@ -1,4 +1,5 @@
 import { test,expect,type Page } from '@playwright/test';
+import { CHANGELOG } from '../src/changelog';
 import { add,day,drag,exported,fixture,manage,open,openList,stored,swipe,today } from './touch';
 test.beforeEach(async({page})=>open(page));
 test('2行の時刻入力と自由入力＋選択、自動整列、交互の経過時間行、320/390px表示',async({page})=>{
@@ -178,10 +179,10 @@ test('カレンダーの点は時刻または空白以外の日付タイトル�
   expect(await stored(page)).toEqual(saved);
 });
 
-const menuOrder=['予定タイトル一覧','プリセット管理','データ管理','AI確認用コピー','この日の予定を全削除'];
+const menuOrder=['予定タイトル一覧','プリセット管理','データ管理','AI確認用コピー','この日の予定を全削除','更新履歴'];
 const menuItems=(page:Page)=>page.locator('.menu-items button').allTextContents();
 test('全削除は日別画面のメニューだけに赤字で表示し、時刻がない日は「削除する予定がありません」と表示する',async({page})=>{
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['予定タイトル一覧','プリセット管理','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['予定タイトル一覧','プリセット管理','データ管理','更新履歴']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await openList(page);await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('button',{name:'この日の予定を全削除'})).toHaveCount(0);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await page.getByRole('button',{name:/11月7日/}).click();await page.getByLabel('日付タイトル').fill('タイトルだけ');await page.getByLabel('メモ').fill('メモだけ');await page.getByRole('button',{name:'メニュー',exact:true}).click();
   expect(await menuItems(page)).toEqual(menuOrder);
@@ -242,7 +243,7 @@ test('カレンダー画面だけヘッダーを表示せず、メニューボ�
     expect(layout).toEqual({overlap:false,order:true,menu:[44,44],sameRow:true,inside:true,scroll:true});
   }
   await swipe(page,120);await monthIs(page,2026,11);
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('dialog',{name:'メニュー',exact:true})).toBeVisible();expect(await page.locator('.menu-items button').allTextContents()).toEqual(['予定タイトル一覧','プリセット管理','データ管理']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();await expect(page.getByRole('dialog',{name:'メニュー',exact:true})).toBeVisible();expect(await page.locator('.menu-items button').allTextContents()).toEqual(['予定タイトル一覧','プリセット管理','データ管理','更新履歴']);await page.getByRole('button',{name:'閉じる',exact:true}).click();
   await openList(page);await expect(page.locator('.app-header')).toHaveCount(1);await expect(page.locator('h1')).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();await expect(page.locator('.app-header')).toHaveCount(0);
   await day(page);await expect(page.locator('h1')).toHaveText('11月6日');await expect(page.locator('.app-header').getByRole('button',{name:'メニュー',exact:true})).toBeVisible();
   await manage(page,'予定タイトル一覧');await expect(page.locator('h1')).toHaveText('予定タイトル一覧');await page.getByRole('button',{name:'管理画面を閉じる'}).click();
@@ -454,7 +455,7 @@ test('プリセット編集画面は日別画面と同じ部品で時刻・タ�
   await manage(page,'プリセット管理');await page.getByRole('button',{name:'夜勤を編集'}).click();
   await expect(page.locator('h1')).toHaveText('夜勤');await expect(page.locator('.entry-time')).toHaveText(['23:00','翌01:30']);await expect(page.locator('.time-row .entry-title')).toHaveText(['夜の作業','終了']);await expect(page.locator('.elapsed-content')).toHaveText('深夜作業（2時間30分）');
   await expect(page.getByLabel('日付タイトル')).toHaveCount(0);await expect(page.getByLabel('メモ',{exact:true})).toHaveCount(0);await expect(page.getByLabel('現在の予定')).toHaveCount(0);await expect(page.getByRole('group',{name:'画像'})).toHaveCount(0);
-  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['名前の変更','このプリセットを削除']);expect(await page.getByRole('button',{name:'このプリセットを削除'}).evaluate(el=>getComputedStyle(el).color)).toBe('rgb(239, 123, 114)');await page.getByRole('button',{name:'閉じる',exact:true}).click();
+  await page.getByRole('button',{name:'メニュー',exact:true}).click();expect(await menuItems(page)).toEqual(['名前の変更','このプリセットを削除','更新履歴']);expect(await page.getByRole('button',{name:'このプリセットを削除'}).evaluate(el=>getComputedStyle(el).color)).toBe('rgb(239, 123, 114)');await page.getByRole('button',{name:'閉じる',exact:true}).click();
   const preset=async()=>(await stored(page)).presets!.find(p=>p.id==='p1')!;
   await page.getByRole('button',{name:'時刻を追加',exact:true}).click();await expect(page.getByRole('dialog',{name:'新規時刻入力'})).toBeVisible();await expect(page.getByRole('button',{name:'画像追加'})).toHaveCount(0);
   await page.getByLabel('時刻',{exact:true}).fill('23:00');await page.getByLabel('自由入力タイトル').fill('重複');await page.getByRole('button',{name:'決定',exact:true}).click();await expect(page.getByRole('alert')).toContainText('同じ時刻');
@@ -619,4 +620,30 @@ test('日付タイトルに入力したあと、キーボードを閉じてフ�
   await page.getByLabel('メモ',{exact:true}).fill('メモの途中');await expect(page.getByLabel('メモ',{exact:true})).toBeFocused();
   await daySwipe(page,120,0,160,680);await expect(title).toHaveText('11月20日');await expect(dayTitle).toHaveValue('入力したタイトル');
   expect((await stored(page)).days['2026-11-21'].memo).toBe('メモの途中');
+});
+test('更新履歴：どの画面のメニューでも一番下にあり、古い順で一番下（最新）から表示し、戻ると元の画面に戻る。保存データは変えない',async({page})=>{
+  const data=presetData();data.featureMemo=lines(60);await stored(page,data);await page.reload();
+  const title=page.locator('h1'),screen=page.getByRole('region',{name:'更新履歴',exact:true}),close=page.getByRole('button',{name:'更新履歴を閉じる'});
+  // メニューの一番下から開き、ヘッダーと、一番下が見えていることを確かめる。
+  const openHistory=async()=>{await page.getByRole('button',{name:'メニュー',exact:true}).dispatchEvent('click');expect((await menuItems(page)).at(-1)).toBe('更新履歴');await page.getByRole('button',{name:'更新履歴',exact:true}).click();await expect(title).toHaveText('更新履歴');await expect(screen).toBeVisible();await expect(page.locator('dialog[open]')).toHaveCount(0);await expect(screen.locator('li').last()).toBeInViewport();expect(await page.evaluate(()=>Math.ceil(scrollY+innerHeight)>=document.documentElement.scrollHeight)).toBe(true);};
+  // カレンダー（スクロール位置も戻す）
+  await page.evaluate(()=>scrollTo(0,300));await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  await openHistory();
+  await expect(screen.locator('h2')).toHaveText(CHANGELOG.map(d=>d.date));await expect(screen.locator('li')).toHaveText(CHANGELOG.flatMap(d=>d.items));
+  expect(await screen.locator('li').first().evaluate(el=>getComputedStyle(el,'::before').content)).toBe('"・"');
+  await expect(screen.locator('input,textarea,button')).toHaveCount(0);
+  for(const width of [320,390,412]){await page.setViewportSize({width,height:740});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);expect(await screen.locator('li').evaluateAll(list=>list.every(el=>el.scrollWidth<=el.clientWidth&&el.getBoundingClientRect().right<=innerWidth))).toBe(true);}
+  await page.setViewportSize({width:320,height:740});
+  await close.click();await expect(page.getByRole('region',{name:'月間カレンダー'})).toBeVisible();await expect.poll(()=>page.evaluate(()=>scrollY)).toBe(300);
+  // 予定一覧・日別画面（← → キーでは日付が移らない）
+  await openList(page);await openHistory();await close.click();await expect(title).toHaveText('予定一覧');await page.getByRole('button',{name:'カレンダーに戻る'}).click();
+  await day(page);await openHistory();await page.keyboard.press('ArrowRight');await expect(title).toHaveText('更新履歴');await close.click();await expect(title).toHaveText('11月6日');
+  // 管理画面とプリセット編集画面
+  await manage(page,'予定タイトル一覧');await openHistory();await close.click();await expect(title).toHaveText('予定タイトル一覧');await page.getByRole('button',{name:'管理画面を閉じる'}).click();await page.getByRole('button',{name:'カレンダーに戻る'}).click();
+  await manage(page,'データ管理');await openHistory();await close.click();await expect(title).toHaveText('データ管理');
+  await manage(page,'プリセット管理');await page.getByRole('button',{name:'夜勤を編集'}).click();await openHistory();await close.click();await expect(title).toHaveText('夜勤');await expect(page.locator('.entry-time')).toHaveText(['23:00','翌01:30']);
+  // 更新履歴のメニューからほかの管理画面へ移れ、上から表示する
+  await openHistory();await page.getByRole('button',{name:'メニュー',exact:true}).dispatchEvent('click');expect(await menuItems(page)).toEqual(['予定タイトル一覧','プリセット管理','データ管理','更新履歴']);
+  await page.getByRole('button',{name:'プリセット管理',exact:true}).click();await expect(title).toHaveText('プリセット管理');await expect(page.locator('.preset-manage-row')).toHaveCount(2);expect(await page.evaluate(()=>scrollY)).toBe(0);
+  expect(await stored(page)).toEqual(data);
 });

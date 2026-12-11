@@ -10,6 +10,7 @@ import { Modal } from './Modal';
 import { MemoField } from './MemoField';
 import { TenDayList, type ListPosition } from './TenDayList';
 import { buildAiReview, copyReviewText } from './aiCopy';
+import { CHANGELOG } from './changelog';
 const weekdays = ['月', '火', '水', '木', '金', '土', '日'];
 function Icon({ name }: { name: 'back' | 'left' | 'right' | 'menu' | 'trash' | 'edit' }) {
   const paths = { back: 'm14 6-6 6 6 6M8 12h12', left: 'm15 6-6 6 6 6', right: 'm9 6 6 6-6 6', menu: 'M5 6h14M5 12h14M5 18h14', trash: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7', edit: 'M4 20h4L19 9l-4-4L4 16v4zM13 7l4 4' };
@@ -330,7 +331,13 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
       <button className="icon-button danger" aria-label={`${preset.name}を削除`} onClick={() => onAction({ kind: 'remove', preset })}><Icon name="trash" /></button>
     </div>) : <p className="confirm-text empty-presets">プリセットがありません</p>}
   </div>;
-}export default function App() {
+}// 更新履歴（見るだけの画面）。古い順に並べ、最新を一番下にする。内容は src/changelog.ts に書く。
+function Changelog() {
+  return <section className="manager changelog" aria-label="更新履歴">{CHANGELOG.map(day => <section className="changelog-day" key={day.date}>
+    <h2>{day.date}</h2><ul>{day.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
+  </section>)}</section>;
+}
+export default function App() {
   const [data, setData] = useState<Data | null>(null), [storageError, setStorageError] = useState(''), [storageNotice, setStorageNotice] = useState(''), [loadError, setLoadError] = useState(false);
   const db = useRef<AppDatabase | null>(null), saverRef = useRef<Autosave | null>(null);
   saverRef.current ??= new Autosave({ key: autosaveKey(), save: async next => { await persistData(db.current!, next); setStorageError(''); }, onError: error => setStorageError((error as DOMException)?.name === 'QuotaExceededError' ? '保存容量が不足しています。入力内容は保持しています。' : '保存できませんでした。入力内容は保持しています。') });
@@ -344,6 +351,8 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   const copyLock = useRef(false);
   const [clearing, setClearing] = useState<Entry[] | null>(null);
   const [presetDialog, setPresetDialog] = useState<'choose' | 'create' | 'load' | null>(null), [imageVersion, setImageVersion] = useState(0);
+  // 更新履歴は今の画面に重ねて開く（プリセット編集画面などの状態を残し、戻るボタンで元の画面に戻す）。
+  const [history, setHistory] = useState(false), historyReturn = useRef(0);
   // プリセット編集画面：開いている間だけ時刻に ID を付けて、日別画面と同じ部品で編集する。
   const [presetView, setPresetView] = useState<{ id: string; entries: Entry[] } | null>(null), [presetEditor, setPresetEditor] = useState<EditorState | null>(null);
   const [presetAction, setPresetAction] = useState<PresetAction | null>(null), presetViewRef = useRef(presetView);
@@ -388,7 +397,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   const textUpdate = (next: Data) => { if (!busy) saver.update(next); };
   const draftMemo = useCallback((date: string, memo: string) => { if (saver.data) saver.update(setDay(saver.data, date, { memo })); }, [saver]);
   const selectDate = (key: string) => { flush(); setDaySlide(''); setSelected(key); setEditor(null); };
-  const back = () => { if (busy) return; flush(); if (presetView) { setPresetView(null); setPresetEditor(null); } else if (manager) setManager(null); else if (selected) {
+  const back = () => { if (busy) return; flush(); if (history) setHistory(false); else if (presetView) { setPresetView(null); setPresetEditor(null); } else if (manager) setManager(null); else if (selected) {
     // 1日ずつ戻らず元の画面へ。カレンダーから来たときは最後に表示していた日の月を表示する。
     if (view === 'calendar') { const last = parseDate(selected); setSlide(''); setMonth({ year: last.getFullYear(), month: last.getMonth() }); }
     setSelected(null); setEditor(null); setDaySlide('');
@@ -431,14 +440,19 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   // メニューの「プリセット管理」：日別画面では作成・読み込み・編集を選ぶ画面を出し、それ以外の画面では一覧へ移る。
   const openPresets = () => {
     flush(); setMenu(false); setCopyNotice(''); setEditor(null);
-    if (selected && !manager) setPresetDialog('choose'); else setManager('presets');
+    if (dayScreen) setPresetDialog('choose'); else openManager('presets');
+  };
+  // 管理画面を開く。更新履歴から移るときは、更新履歴を閉じて上から表示する。
+  const openManager = (next: 'titles' | 'data' | 'presets') => {
+    setMenu(false); setEditor(null); setManager(next);
+    if (history) { historyReturn.current = 0; setHistory(false); setPresetView(null); setPresetEditor(null); }
   };
   const presetName = presetView ? data?.presets?.find(p => p.id === presetView.id)?.name ?? '' : '';
   const currentPreset = presetView ? data?.presets?.find(p => p.id === presetView.id) : undefined;
   // プリセット編集画面の変更はすぐ保存する（経過時間タイトルは自動保存と同じく少し待ってから保存）。
   const commitPreset = async (next: Data, entries: Entry[]) => { await commitData(next); setPresetView(old => old && { ...old, entries }); };
-  const openMenu = () => { flush(); setManualCopy(null); setCopyNotice(''); setMenu(true); };
-  const calendarScreen = !selected && !manager && view === 'calendar';
+  const openMenu = () => { flush(); if (!history) historyReturn.current = window.scrollY; setManualCopy(null); setCopyNotice(''); setMenu(true); };
+  const calendarScreen = !selected && !manager && !history && view === 'calendar';
   // カレンダー画面のスクロール位置。ほかの画面へ移るときは上から表示し、戻ったら元の位置に戻す。
   // メニューなどのモーダル表示中（body を固定している間）の値は記録しない。
   const calendarScroll = useRef(0), wasCalendar = useRef(calendarScreen);
@@ -453,6 +467,13 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
     else if (!calendarScreen && wasCalendar.current) window.scrollTo(0, 0);
     wasCalendar.current = calendarScreen;
   }, [calendarScreen]);
+  // 更新履歴は一番下（最新）から表示し、閉じたら元の画面のスクロール位置に戻す。
+  const wasHistory = useRef(history);
+  useLayoutEffect(() => {
+    if (history === wasHistory.current) return;
+    window.scrollTo(0, history ? document.documentElement.scrollHeight : historyReturn.current);
+    wasHistory.current = history;
+  }, [history]);
   // 月の切り替え（スワイプ・ドラッグ・← →キー）。slide はアニメーションの向き。
   const [slide, setSlide] = useState<'' | 'next' | 'prev'>('');
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null), swipedAt = useRef(-Infinity);
@@ -514,7 +535,7 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   // 日別画面の日付移動（横スワイプ・← →キー）。入力中・カードやメニューが開いているとき・プリセット編集画面では動かさない。
   const [daySlide, setDaySlide] = useState<'' | 'next' | 'prev'>('');
   const daySwipe = useRef<{ id: number; x: number; y: number } | null>(null), daySwipedAt = useRef(-Infinity), dayRef = useRef<HTMLElement>(null);
-  const dayScreen = !!selected && !manager && !presetView;
+  const dayScreen = !!selected && !manager && !presetView && !history;
   const typing = () => !!(document.activeElement as Element | null)?.closest?.('input,textarea,select,[contenteditable]');
   // キーボードが実際に出ているか（見えている高さが画面より大きく減っているか）。フォーカスが残っていてもキーボードを閉じていれば入力中としない。
   const keyboardOpen = () => { const vv = window.visualViewport; return typing() && !!vv && window.innerHeight - vv.height * vv.scale > 120; };
@@ -567,16 +588,16 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
   const day = data && selected ? data.days[selected] ?? emptyDay() : emptyDay();
   const today = dateKey(now), selectedDate = selected ? parseDate(selected) : null;
   const active = selected ? currentTimelineRow(selected, day.entries, now) : undefined;
-  const headerTitle = manager ? manager === 'data' ? 'データ管理' : manager === 'presets' ? presetView ? presetName : 'プリセット管理' : '予定タイトル一覧' : selectedDate ? `${selectedDate.getMonth() + 1}月${selectedDate.getDate()}日` : view === 'ten-days' ? '予定一覧' : 'スケジュール';
+  const headerTitle = history ? '更新履歴' : manager ? manager === 'data' ? 'データ管理' : manager === 'presets' ? presetView ? presetName : 'プリセット管理' : '予定タイトル一覧' : selectedDate ? `${selectedDate.getMonth() + 1}月${selectedDate.getDate()}日` : view === 'ten-days' ? '予定一覧' : 'スケジュール';
   return <main ref={shellRef} className={`app-shell${calendarScreen ? ' no-header' : ''}${dayScreen ? ' day-screen' : ''}`}>
     {!calendarScreen && <header className="app-header">
-      {(selected || manager || view === 'ten-days') ? <button className="icon-button back-button" aria-label={presetView ? 'プリセット管理に戻る' : manager ? '管理画面を閉じる' : selected && view === 'ten-days' ? '予定一覧に戻る' : 'カレンダーに戻る'} disabled={busy} onClick={back}><Icon name="back" /></button> : <span className="brand-mark" aria-hidden="true">日</span>}
-      <div className="header-title"><h1>{headerTitle}</h1>{selectedDate && !manager && <span className={`date-weekday weekday-${(selectedDate.getDay() + 6) % 7}`}>{['日', '月', '火', '水', '木', '金', '土'][selectedDate.getDay()]}曜日{selected === today ? ' ・ 今日' : ''}</span>}</div>
+      {(history || selected || manager || view === 'ten-days') ? <button className="icon-button back-button" aria-label={history ? '更新履歴を閉じる' : presetView ? 'プリセット管理に戻る' : manager ? '管理画面を閉じる' : selected && view === 'ten-days' ? '予定一覧に戻る' : 'カレンダーに戻る'} disabled={busy} onClick={back}><Icon name="back" /></button> : <span className="brand-mark" aria-hidden="true">日</span>}
+      <div className="header-title"><h1>{headerTitle}</h1>{selectedDate && !manager && !history && <span className={`date-weekday weekday-${(selectedDate.getDay() + 6) % 7}`}>{['日', '月', '火', '水', '木', '金', '土'][selectedDate.getDay()]}曜日{selected === today ? ' ・ 今日' : ''}</span>}</div>
       <button className="icon-button" aria-label="メニュー" disabled={busy} onClick={openMenu}><Icon name="menu" /></button>
     </header>}
     {storageNotice && <div className="storage-error" role="alert">{storageNotice}</div>}
     {storageError && <div className="storage-error" role="alert"><span>{storageError}</span><button disabled={busy} onClick={() => loadError ? void init() : flush()}>再試行</button></div>}
-    {!data ? <div className="loading" role="status">{loadError ? '読み込みエラー' : '読み込み中…'}</div> : manager === 'data' ? <DataManager getData={() => saver.data!} onImport={importData} onBusyChange={setBusy} /> : manager === 'presets' ? presetView ? <section className="day-detail preset-detail" aria-label="プリセットの時刻">
+    {!data ? <div className="loading" role="status">{loadError ? '読み込みエラー' : '読み込み中…'}</div> : history ? <Changelog /> : manager === 'data' ? <DataManager getData={() => saver.data!} onImport={importData} onBusyChange={setBusy} /> : manager === 'presets' ? presetView ? <section className="day-detail preset-detail" aria-label="プリセットの時刻">
       <div className="day-meta preset-meta"><span className="preset-meta-space" /><button className="icon-button add-time" aria-label="時刻を追加" onClick={() => { flush(); setPresetEditor({ mode: 'new', entry: { id: createId(), time: '', nextDay: false, freeTitle: '', titleId: null, elapsedTitle: '' } }); }}>＋</button></div>
       <div className="schedule-area"><Timeline entries={presetView.entries} titles={data.titles} onFlush={flush} onEdit={id => { flush(); setPresetEditor({ mode: 'edit', entry: { ...presetView.entries.find(e => e.id === id)! } }); }} onElapsedDraft={(id, value) => {
         const view = presetViewRef.current; if (!view || /[\r\n]/.test(value)) return;
@@ -610,16 +631,17 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
     {clearing && data && selected && <ClearDayConfirm date={selected} entries={clearing} now={now} onCancel={() => setClearing(null)} onConfirm={async () => {
       await commitTimeChange(clearEntries(saver.data!, selected)); setClearing(null);
     }} />}
-    {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items">{presetView ? <>
+    {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items">{presetView && !history ? <>
       <button onClick={() => { setMenu(false); if (currentPreset) setPresetAction({ kind: 'rename', preset: currentPreset }); }}>名前の変更<Icon name="right" /></button>
       <button className="danger" onClick={() => { setMenu(false); if (currentPreset) setPresetAction({ kind: 'remove', preset: currentPreset }); }}>このプリセットを削除<Icon name="right" /></button>
     </> : <>
-      <button disabled={copyBusy} onClick={() => { setManager('titles'); setMenu(false); setEditor(null); }}>予定タイトル一覧<Icon name="right" /></button>
+      <button disabled={copyBusy} onClick={() => openManager('titles')}>予定タイトル一覧<Icon name="right" /></button>
       <button disabled={copyBusy} onClick={openPresets}>プリセット管理<Icon name="right" /></button>
-      <button disabled={copyBusy} onClick={() => { setManager('data'); setMenu(false); setEditor(null); }}>データ管理<Icon name="right" /></button>
-      {selected && !manager && <button disabled={copyBusy} onClick={event => { void copyForAi(event.currentTarget.closest('section')!); }}>AI確認用コピー<Icon name="right" /></button>}
-      {selected && !manager && <button className="danger" disabled={copyBusy} onClick={startClear}>この日の予定を全削除<Icon name="right" /></button>}
-    </>}</nav>}</Modal>}
+      <button disabled={copyBusy} onClick={() => openManager('data')}>データ管理<Icon name="right" /></button>
+      {dayScreen && <button disabled={copyBusy} onClick={event => { void copyForAi(event.currentTarget.closest('section')!); }}>AI確認用コピー<Icon name="right" /></button>}
+      {dayScreen && <button className="danger" disabled={copyBusy} onClick={startClear}>この日の予定を全削除<Icon name="right" /></button>}
+    </>}
+      <button disabled={copyBusy} onClick={() => { setMenu(false); setHistory(true); }}>更新履歴<Icon name="right" /></button></nav>}</Modal>}
     {presetDialog === 'create' && data && selected && <PresetCreate data={data} onCancel={() => setPresetDialog(null)} onSave={async name => {
       await commitData(savePreset(saver.data!, selected, name)); setPresetDialog(null); setCopyNotice(`プリセット「${name.trim()}」を保存しました`);
     }} />}

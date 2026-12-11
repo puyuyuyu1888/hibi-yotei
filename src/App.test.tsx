@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import App from './App';
-import { initialData } from './model';
+import { CHANGELOG } from './changelog';
+import { initialData, validDate } from './model';
 import { loadData, openAppDatabase, persistData } from './storage';
 import * as timeline from './timeline';
 vi.mock('./storage',()=>({openAppDatabase:vi.fn(),loadData:vi.fn(),persistData:vi.fn(),replaceData:vi.fn(),listImages:vi.fn(async()=>[]),addImage:vi.fn(),deleteImage:vi.fn()}));
@@ -25,3 +26,8 @@ it('保存エラーを表示し入力を保持して再試行する',async()=>{
   fireEvent.change(screen.getByLabelText('メモ'),{target:{value:'保持する'}});fireEvent.blur(screen.getByLabelText('メモ'));expect((await screen.findByRole('alert')).textContent).toContain('容量');expect((screen.getByLabelText('メモ') as HTMLTextAreaElement).value).toBe('保持する');fireEvent.click(screen.getByRole('button',{name:'再試行'}));await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
 });
 it('読み込み失敗時は初期データで上書きしない',async()=>{vi.mocked(loadData).mockRejectedValueOnce(Error());render(<App/>);expect((await screen.findByRole('alert')).textContent).toContain('読み込めません');expect(persistData).not.toHaveBeenCalled();});
+it('更新履歴のデータは日付が正しい形式で古い順・重複なし、内容は空でない',()=>{
+  const dates=CHANGELOG.map(day=>day.date);expect(dates.every(date=>/^\d{4}\.\d{2}\.\d{2}$/.test(date)&&validDate(date.replaceAll('.','-')))).toBe(true);
+  expect(dates).toEqual([...new Set(dates)].sort());
+  for(const day of CHANGELOG){expect(day.items.length).toBeGreaterThan(0);expect(day.items.every(item=>item.trim()===item&&item&&!/[\r\n]/.test(item)&&!item.startsWith('・'))).toBe(true);}
+});

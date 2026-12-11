@@ -50,3 +50,5 @@
 .app-shell{overflow-x:clip}
 /* 日別画面：スワイプを受け付ける範囲を、予定の有無にかかわらず画面の下端（下部の余白・safe-area を含む）まで広げる。見た目は同じ。 */
 .app-shell.day-screen{display:flex;flex-direction:column;padding-bottom:0}.app-shell.day-screen>.day-swipe{flex:1 0 auto;padding-bottom:calc(30px + env(safe-area-inset-bottom))}
+/* 更新履歴：日付の見出しの下に、変更内容を1件ずつ「・」付きで並べる。 */
+.changelog-day{padding:14px 0;border-bottom:1px solid var(--line)}.changelog-day:last-child{border-bottom:0}.changelog-day h2{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}.changelog-day ul{list-style:none;margin:8px 0 0;padding:0}.changelog-day li{padding-left:1em;text-indent:-1em;font-size:14px;line-height:1.7;color:var(--text-soft);overflow-wrap:anywhere}.changelog-day li+li{margin-top:4px}.changelog-day li::before{content:'・'}
