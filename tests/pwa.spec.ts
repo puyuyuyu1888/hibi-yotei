@@ -1,6 +1,10 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { serializeBackup } from '../src/backup';
-import { appUrl, day, fixture, manage, today } from './touch';
+import { appUrl, day, fixture, manage, openList, today } from './touch';
 
 // PWA版（dist/）を playwright.config.ts の webServer で配信して確認する。
 const pwaUrl = 'http://127.0.0.1:4173/';
@@ -78,4 +82,114 @@ test('単一HTML版はファイルを直接開いて動き、manifest も Servic
   await expect(page.locator('link[rel="manifest"]')).toHaveCount(0);
   // file:// では Service Worker を登録できない。制御されていないことを確認する。
   expect(await page.evaluate(() => navigator.serviceWorker?.controller ?? null)).toBeNull();
+  // 「最新版に更新」ボタンと版は表示しない。
+  await page.getByRole('button', { name: 'メニュー', exact: true }).click(); await expect(page.getByRole('dialog', { name: 'メニュー' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '最新版に更新' })).toHaveCount(0); await expect(page.locator('.modal-footer')).toHaveCount(0); await expect(page.locator('meta[name="app-version"]')).toHaveCount(0);
+});
+// 版を切り替えられる配信サーバー。dist/ の内容を、版（日時）とキャッシュ名だけ変えて返す。
+// mode：ok＝通常、down＝接続を切る、hang＝sw.js の返事を返さない（release で返す）。
+async function versionServer() {
+  const dist = path.resolve('dist'), types: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.webmanifest': 'application/manifest+json', '.png': 'image/png' };
+  const built = /const VERSION = '([^']+)'/.exec(await readFile(path.join(dist, 'sw.js'), 'utf8'))![1], hash = /PREFIX \+ '([0-9a-f]{12})'/.exec(await readFile(path.join(dist, 'sw.js'), 'utf8'))![1];
+  const state = { version: 1, mode: 'ok' as 'ok' | 'down' | 'hang', waiting: [] as (() => void)[] };
+  const id = (n: number) => `2026.12.0${n} 02:50:33.123`;
+  const send = async (file: string, response: ServerResponse) => {
+    let body: Buffer;
+    try { body = await readFile(path.join(dist, file)); } catch { response.writeHead(404).end(); return; }
+    if (/\.(html|js)$/.test(file)) body = Buffer.from(body.toString('utf8').replaceAll(built, id(state.version)).replaceAll(hash, `00000000000${state.version}`));
+    response.writeHead(200, { 'Content-Type': types[path.extname(file)], 'Cache-Control': 'max-age=600' }).end(body);
+  };
+  const server = createServer((request, response) => {
+    const file = path.basename(new URL(request.url!, 'http://x').pathname) || 'index.html';
+    if (state.mode === 'down') { request.socket.destroy(); return; }
+    if (state.mode === 'hang' && file === 'sw.js') { state.waiting.push(() => void send(file, response)); return; }
+    void send(file, response);
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  return { state, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, label: (n: number) => `版 ${id(n).slice(0, 16)}`,
+    release: () => { state.mode = 'ok'; state.waiting.splice(0).forEach(reply => reply()); },
+    close: () => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }) };
+}
+const updateButton = (page: Page) => page.locator('.update-button'), updateMessage = (page: Page) => page.locator('.update-message');
+const openMenu = (page: Page) => page.getByRole('button', { name: 'メニュー', exact: true }).click();
+// 読み込み直されたかを見分ける印。
+const mark = (page: Page) => page.evaluate(() => { (window as any).__mark = true; }), marked = (page: Page) => page.evaluate(() => !!(window as any).__mark);
+const cacheKeys = (page: Page) => page.evaluate(() => caches.keys());
+
+test.describe('最新版に更新', () => {
+  let server: Awaited<ReturnType<typeof versionServer>>;
+  test.beforeEach(async ({ page }) => { server = await versionServer(); await page.goto(server.url); await controlled(page); await mark(page); });
+  test.afterEach(async () => { await server.close(); });
+
+  test('カードの下に版とボタンを出し、押しても閉じない。新しい版がなければ「最新版です」。どの画面でも出て、320/390/412pxで重ならない', async ({ page }) => {
+    const errors: string[] = [], requests: string[] = []; page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); }); page.on('request', r => requests.push(r.url()));
+    await openMenu(page); const menu = page.getByRole('dialog', { name: 'メニュー' });
+    await expect(page.locator('.update-version')).toHaveText(server.label(1)); await expect(updateButton(page)).toHaveText('最新版に更新');
+    await updateButton(page).click(); await expect(updateMessage(page)).toHaveText('最新版です'); await expect(updateButton(page)).toBeEnabled(); await expect(menu).toBeVisible();
+    await page.locator('.update-version').click(); await updateMessage(page).click(); await expect(menu).toBeVisible(); expect(await marked(page)).toBe(true);
+    for (const width of [320, 390, 412]) {
+      await page.setViewportSize({ width, height: 740 });
+      for (const text of ['最新版です', '更新を確認できませんでした', '保存できなかったため更新を中止しました']) {
+        const layout = await page.evaluate(text => {
+          document.querySelector('.update-message')!.textContent = text;
+          const box = (s: string) => document.querySelector(s)!.getBoundingClientRect(), card = box('dialog[open]>section'), info = box('.update-info'), version = box('.update-version'), button = box('.update-button');
+          return { below: button.top >= card.bottom && info.top >= card.bottom, right: Math.abs(button.right - card.right) < 1, gap: info.right <= button.left && version.right <= info.right, left: info.left >= card.left - 1, row: info.top < button.bottom && info.bottom > button.top, inside: Math.max(button.bottom, info.bottom) <= innerHeight, noScroll: document.documentElement.scrollWidth <= innerWidth && document.querySelector('dialog[open]')!.scrollWidth <= document.querySelector('dialog[open]')!.clientWidth };
+        }, text);
+        expect(layout).toEqual({ below: true, right: true, gap: true, left: true, row: true, inside: true, noScroll: true });
+      }
+    }
+    await page.setViewportSize({ width: 320, height: 740 });
+    await page.mouse.click(5, 5); await expect(menu).toHaveCount(0);
+    const inMenu = async () => { await openMenu(page); await expect(updateButton(page)).toBeVisible(); await expect(page.locator('.update-version')).toBeVisible(); await page.getByRole('button', { name: '閉じる', exact: true }).click(); };
+    await openList(page); await inMenu(); await page.getByRole('button', { name: 'カレンダーに戻る' }).click();
+    await page.locator('.calendar-day.is-today').click(); await inMenu();
+    for (const name of ['予定タイトル一覧', 'データ管理', '更新履歴']) { await manage(page, name); await inMenu(); await page.locator('.back-button').click(); }
+    expect(errors).toEqual([]); expect(requests.every(url => url.startsWith(server.url) || /^(data|blob):/.test(url))).toBe(true);
+  });
+
+  test('新しい版があれば有効になるのを待ち、入力途中の内容を保存してから1回で切り替わる。古い版のキャッシュは消える', async ({ page }) => {
+    server.state.version = 2;
+    await page.getByRole('textbox', { name: '全体メモ' }).fill('更新直前の入力'); await openMenu(page);
+    await updateButton(page).click(); await expect.poll(() => marked(page).catch(() => true)).toBe(false);
+    await expect(page.getByRole('textbox', { name: '全体メモ' })).toHaveValue('更新直前の入力');
+    await openMenu(page); await expect(page.locator('.update-version')).toHaveText(server.label(2)); expect(await cacheKeys(page)).toEqual(['hibi-yotei-000000000002']);
+    await mark(page); await updateButton(page).click(); await expect(updateMessage(page)).toHaveText('最新版です'); expect(await marked(page)).toBe(true);
+  });
+
+  test('裏の更新で新しい版が有効になっても画面は勝手に読み込み直さず、ボタンを押すと切り替わる', async ({ page }) => {
+    server.state.version = 2;
+    await page.evaluate(async () => { await (await navigator.serviceWorker.getRegistration())!.update(); });
+    await expect.poll(() => cacheKeys(page)).toEqual(['hibi-yotei-000000000002']); await page.waitForTimeout(500);
+    expect(await marked(page)).toBe(true); await openMenu(page); await expect(page.locator('.update-version')).toHaveText(server.label(1));
+    await updateButton(page).click(); await expect.poll(() => marked(page).catch(() => true)).toBe(false);
+    await openMenu(page); await expect(page.locator('.update-version')).toHaveText(server.label(2));
+  });
+
+  test('保存に失敗したら読み込み直さず中止を知らせ、もう一度押して保存できれば切り替わる', async ({ page }) => {
+    server.state.version = 2;
+    await page.evaluate(() => { const original = IDBObjectStore.prototype.put; (window as any).__restorePut = () => { IDBObjectStore.prototype.put = original; }; IDBObjectStore.prototype.put = () => { throw new DOMException('Full', 'QuotaExceededError'); }; });
+    await page.getByRole('textbox', { name: '全体メモ' }).fill('消えてはいけない入力'); await openMenu(page);
+    await updateButton(page).click(); await expect(updateMessage(page)).toHaveText('保存できなかったため更新を中止しました'); await expect(updateButton(page)).toBeEnabled();
+    expect(await marked(page)).toBe(true); await expect(page.locator('.feature-memo-text')).toHaveValue('消えてはいけない入力');
+    await page.evaluate(() => (window as any).__restorePut()); await updateButton(page).click(); await expect.poll(() => marked(page).catch(() => true)).toBe(false);
+    await expect(page.locator('.feature-memo-text')).toHaveValue('消えてはいけない入力'); await openMenu(page); await expect(page.locator('.update-version')).toHaveText(server.label(2));
+  });
+
+  test('つながらないときは「更新を確認できませんでした」。つながれば確認し直せる', async ({ page }) => {
+    server.state.mode = 'down'; await openMenu(page); await updateButton(page).click();
+    await expect(updateMessage(page)).toHaveText('更新を確認できませんでした'); await expect(updateButton(page)).toBeEnabled(); expect(await marked(page)).toBe(true);
+    server.state.mode = 'ok'; await updateButton(page).click(); await expect(updateMessage(page)).toHaveText('最新版です');
+  });
+
+  test('確認中はボタンを押せず、15秒で打ち切る。打ち切ったあとやメニューを閉じたあとに新しい版が届いても読み込み直さない', async ({ page }) => {
+    await page.clock.install(); await page.reload(); await mark(page); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForTimeout(500);
+    server.state.version = 2; server.state.mode = 'hang';
+    await openMenu(page); await updateButton(page).click(); await expect(updateButton(page)).toHaveText('確認中…'); await expect(updateButton(page)).toBeDisabled();
+    await expect.poll(() => server.state.waiting.length).toBeGreaterThan(0);
+    await page.clock.runFor(13_000); await expect(updateButton(page)).toBeDisabled(); await page.clock.runFor(3_000);
+    await expect(updateMessage(page)).toHaveText('更新を確認できませんでした'); await expect(updateButton(page)).toBeEnabled();
+    await updateButton(page).click(); await expect(updateButton(page)).toBeDisabled(); await page.getByRole('button', { name: '閉じる', exact: true }).click(); await expect(page.getByRole('dialog')).toHaveCount(0);
+    server.release(); await expect.poll(() => cacheKeys(page)).toEqual(['hibi-yotei-000000000002']); await page.waitForTimeout(500); expect(await marked(page)).toBe(true);
+    await openMenu(page); await updateButton(page).click(); await expect.poll(() => marked(page).catch(() => true)).toBe(false);
+  });
 });

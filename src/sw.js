@@ -4,6 +4,7 @@
 const PREFIX = 'hibi-yotei-';
 const CACHE = PREFIX + '__VERSION__';
 const FILES = __FILES__;
+const VERSION = '__BUILD__';
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE)
@@ -26,3 +27,6 @@ self.addEventListener('fetch', event => {
     return cached ?? fetch(request);
   }));
 });
+
+// メニューの「最新版に更新」から聞かれたら、この Service Worker の版を答える（表示中の画面の版と比べるため）。
+self.addEventListener('message', event => { if (event.data === 'version') event.ports[0]?.postMessage(VERSION); });

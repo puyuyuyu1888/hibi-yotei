@@ -38,5 +38,6 @@ export const CHANGELOG: readonly ChangelogDay[] = [
   ] },
   { date: '2026.12.12', items: [
     'メニューに「更新履歴」を追加',
+    'メニューの下に、今の版の表示と、すぐに新しい版へ切り替えられる「最新版に更新」ボタンを追加',
   ] },
 ];

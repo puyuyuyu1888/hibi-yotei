@@ -35,7 +35,7 @@
 /* 日ごとの画像：1枚ずつ縦に並べ、画面の横幅の90%で中央に表示する。縦横比を保ち、切り取らず、小さい画像は引き伸ばさない。 */
 .day-images{display:flex;flex-direction:column;align-items:center;gap:12px;margin-top:16px}.day-image{display:block;max-width:min(90vw,432px);width:auto;height:auto;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-user-drag:none}
 /* 「新規時刻入力」カードのすぐ下（カードの外）の「画像追加」ボタン。 */
-.modal.has-footer{box-shadow:none}.modal.has-footer>section{border-radius:18px;box-shadow:0 15px 80px var(--shadow)}.modal-footer{display:flex;justify-content:flex-end;padding-top:10px}.image-add{background:var(--surface)}
+.modal.has-footer{box-shadow:none;border-radius:0}.modal.has-footer>section{border-radius:18px;box-shadow:0 15px 80px var(--shadow)}.modal-footer{display:flex;justify-content:flex-end;padding-top:10px}.image-add{background:var(--surface)}
 .preset-list{display:flex;flex-direction:column}.preset-row{display:flex;align-items:center;min-width:0;border-top:1px solid var(--line)}.preset-row .option-row{display:flex;align-items:center;gap:8px;padding:14px 4px}.preset-name{flex:1;min-width:0;overflow-wrap:anywhere}.preset-count{flex:0 0 auto;font-size:12px;color:var(--muted)}
 
 /* プリセット管理（一覧）とプリセット編集画面。 */
@@ -52,3 +52,5 @@
 .app-shell.day-screen{display:flex;flex-direction:column;padding-bottom:0}.app-shell.day-screen>.day-swipe{flex:1 0 auto;padding-bottom:calc(30px + env(safe-area-inset-bottom))}
 /* 更新履歴：日付の見出しの下に、変更内容を1件ずつ「・」付きで並べる。 */
 .changelog-day{padding:14px 0;border-bottom:1px solid var(--line)}.changelog-day:last-child{border-bottom:0}.changelog-day h2{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}.changelog-day ul{list-style:none;margin:8px 0 0;padding:0}.changelog-day li{padding-left:1em;text-indent:-1em;font-size:14px;line-height:1.7;color:var(--text-soft);overflow-wrap:anywhere}.changelog-day li+li{margin-top:4px}.changelog-day li::before{content:'・'}
+/* メニューのカードのすぐ下（カードの外）の「最新版に更新」と、その左の版・結果の表示。 */
+.update-info{display:flex;flex-direction:column;justify-content:center;min-width:0;margin-right:auto;padding:4px 10px;border-radius:10px;background:var(--surface);font-size:12px;line-height:1.5;color:var(--muted)}.update-version{font-variant-numeric:tabular-nums;white-space:nowrap}.update-message{color:var(--text);overflow-wrap:anywhere}.update-message:empty{display:none}.update-button{flex:0 0 auto;min-width:118px;margin-left:8px;background:var(--surface)}

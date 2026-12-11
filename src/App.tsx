@@ -331,7 +331,50 @@ function PresetManager({ data, onOpen, onAction }: { data: Data; onOpen: (preset
       <button className="icon-button danger" aria-label={`${preset.name}を削除`} onClick={() => onAction({ kind: 'remove', preset })}><Icon name="trash" /></button>
     </div>) : <p className="confirm-text empty-presets">プリセットがありません</p>}
   </div>;
-}// 更新履歴（見るだけの画面）。古い順に並べ、最新を一番下にする。内容は src/changelog.ts に書く。
+}// PWA版の版（ビルドした日時）。ビルド時に PWA版の HTML だけに埋め込むため、単一HTML版では空になる。
+const appVersion = () => document.querySelector<HTMLMetaElement>('meta[name="app-version"]')?.content ?? '';
+const UPDATE_TIMEOUT_MS = 15_000;
+// Service Worker の更新を確認し、新しい版があれば有効になるまで待って、有効な Service Worker の版を返す。
+// 通信するのは同じ公開場所の sw.js と、Service Worker が取得するアプリのファイルだけ。
+async function activeVersion(): Promise<string> {
+  const registration = await navigator.serviceWorker.getRegistration() ?? await navigator.serviceWorker.register('./sw.js', { scope: './' });
+  await registration.update();
+  const next = registration.installing ?? registration.waiting;
+  if (next) await new Promise<void>((resolve, reject) => {
+    const check = () => { if (next.state === 'activated') resolve(); else if (next.state === 'redundant') reject(new Error('新しい版を準備できませんでした。')); };
+    next.addEventListener('statechange', check); check();
+  });
+  const worker = registration.active;
+  if (!worker) throw new Error('有効な版がありません。');
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = event => { channel.port1.close(); resolve(String(event.data)); };
+    worker.postMessage('version', [channel.port2]);
+  });
+}
+// メニューのカードの下に置く「最新版に更新」と今の版。メニューを閉じたら、確認中でも読み込み直さない。
+function UpdateFooter({ version, onSave }: { version: string; onSave: () => Promise<void> }) {
+  const [checking, setChecking] = useState(false), [message, setMessage] = useState('');
+  const run = useRef(0);
+  useEffect(() => () => { run.current++; }, []);
+  const update = async () => {
+    const id = ++run.current, finish = (text: string) => { if (run.current === id) { run.current++; setChecking(false); setMessage(text); } };
+    setChecking(true); setMessage('');
+    const timer = window.setTimeout(() => finish('更新を確認できませんでした'), UPDATE_TIMEOUT_MS);
+    let latest: string;
+    try { latest = await activeVersion(); } catch { finish('更新を確認できませんでした'); return; } finally { clearTimeout(timer); }
+    if (run.current !== id) return;
+    // 起動時の裏の更新で Service Worker だけ新しくなっている場合も、版の違いで見分ける。
+    if (latest === version) { finish('最新版です'); return; }
+    try { await onSave(); } catch { finish('保存できなかったため更新を中止しました'); return; }
+    if (run.current === id) window.location.reload();
+  };
+  return <>
+    <div className="update-info"><span className="update-version">版 {version.slice(0, 16)}</span><span className="update-message" role="status">{message}</span></div>
+    <button type="button" className="secondary update-button" disabled={checking} onClick={() => void update()}>{checking ? '確認中…' : '最新版に更新'}</button>
+  </>;
+}
+// 更新履歴（見るだけの画面）。古い順に並べ、最新を一番下にする。内容は src/changelog.ts に書く。
 function Changelog() {
   return <section className="manager changelog" aria-label="更新履歴">{CHANGELOG.map(day => <section className="changelog-day" key={day.date}>
     <h2>{day.date}</h2><ul>{day.items.map((item, index) => <li key={index}>{item}</li>)}</ul>
@@ -353,6 +396,7 @@ export default function App() {
   const [presetDialog, setPresetDialog] = useState<'choose' | 'create' | 'load' | null>(null), [imageVersion, setImageVersion] = useState(0);
   // 更新履歴は今の画面に重ねて開く（プリセット編集画面などの状態を残し、戻るボタンで元の画面に戻す）。
   const [history, setHistory] = useState(false), historyReturn = useRef(0);
+  const [version] = useState(appVersion);
   // プリセット編集画面：開いている間だけ時刻に ID を付けて、日別画面と同じ部品で編集する。
   const [presetView, setPresetView] = useState<{ id: string; entries: Entry[] } | null>(null), [presetEditor, setPresetEditor] = useState<EditorState | null>(null);
   const [presetAction, setPresetAction] = useState<PresetAction | null>(null), presetViewRef = useRef(presetView);
@@ -631,7 +675,7 @@ export default function App() {
     {clearing && data && selected && <ClearDayConfirm date={selected} entries={clearing} now={now} onCancel={() => setClearing(null)} onConfirm={async () => {
       await commitTimeChange(clearEntries(saver.data!, selected)); setClearing(null);
     }} />}
-    {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items">{presetView && !history ? <>
+    {menu && <Modal title={manualCopy !== null ? 'AI確認用コピー' : 'メニュー'} busy={copyBusy} onClose={() => setMenu(false)} footer={manualCopy === null && version && 'serviceWorker' in navigator ? <UpdateFooter version={version} onSave={() => saver.flush()} /> : undefined}>{manualCopy !== null ? <ManualCopy text={manualCopy} /> : <nav className="menu-items">{presetView && !history ? <>
       <button onClick={() => { setMenu(false); if (currentPreset) setPresetAction({ kind: 'rename', preset: currentPreset }); }}>名前の変更<Icon name="right" /></button>
       <button className="danger" onClick={() => { setMenu(false); if (currentPreset) setPresetAction({ kind: 'remove', preset: currentPreset }); }}>このプリセットを削除<Icon name="right" /></button>
     </> : <>

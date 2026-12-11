@@ -57,6 +57,11 @@ console.log(`単一HTML: ${path.join(root, 'index.html')} (${(Buffer.byteLength(
 // PWA版：dist/（GitHub Pages で公開する）。
 const dist = path.join(root, 'dist');
 const icons = ['icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
+// 版：ビルドした日時（日本時間。ビルドする環境の時刻帯に左右されない）。画面には分までを表示し、比較は全体で行う。
+// PWA版だけに埋め込む（単一HTML版はボタンも版も表示しない）。
+const now = new Date();
+const appVersion = `${new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo', dateStyle: 'short', timeStyle: 'medium' }).format(now).replaceAll('-', '.')}.${String(now.getMilliseconds()).padStart(3, '0')}`;
+if (!/^\d{4}\.\d{2}\.\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$/.test(appVersion)) throw new Error(`版の形式が不正です：${appVersion}`);
 const manifest = JSON.stringify({
   id: './', name: 'スケジュール', short_name: 'スケジュール', lang: 'ja', start_url: './', scope: './',
   display: 'standalone', theme_color: '#121212', background_color: '#121212',
@@ -67,7 +72,7 @@ const manifest = JSON.stringify({
   ],
 }, null, 2);
 const files = {
-  'index.html': page(pwaCsp, '\n  <link rel="manifest" href="manifest.webmanifest">'),
+  'index.html': page(pwaCsp, '\n  <link rel="manifest" href="manifest.webmanifest">\n  <meta name="app-version" content="' + appVersion + '">'),
   'manifest.webmanifest': manifest,
 };
 for (const name of icons) files[name] = await readFile(path.join(root, 'public', name));
@@ -75,8 +80,9 @@ const version = createHash('sha256');
 for (const [name, content] of Object.entries(files)) version.update(name).update(content);
 const sw = (await readFile(path.join(root, 'src/sw.js'), 'utf8'))
   .replace('__VERSION__', version.digest('hex').slice(0, 12))
+  .replace('__BUILD__', appVersion)
   .replace('__FILES__', JSON.stringify(['./', ...Object.keys(files)]));
 await rm(dist, { recursive: true, force: true });
 await mkdir(dist);
 for (const [name, content] of Object.entries({ ...files, 'sw.js': sw })) await writeFile(path.join(dist, name), content);
-console.log(`PWA版: ${dist} (${Object.keys(files).length + 1} ファイル)`);
+console.log(`PWA版: ${dist} (${Object.keys(files).length + 1} ファイル、版 ${appVersion})`);
